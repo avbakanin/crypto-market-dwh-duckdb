@@ -161,6 +161,8 @@ models:
                 values: [FILLED, PARTIALLY_FILLED]
               config:
                 severity: warn
+                store_failures_as: table
+                alias: dq_um_liquidations_status
     data_tests:
       - dbt_utils.expression_is_true:
           arguments:
