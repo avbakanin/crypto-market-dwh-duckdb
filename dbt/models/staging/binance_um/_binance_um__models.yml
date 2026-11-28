@@ -182,7 +182,8 @@ unit_tests:
   - name: liquidations_map_sides_and_drop_repeated_messages
     description: >
       SELL closes a long, BUY a short; notional = filled quantity x average price; the same
-      message twice is one liquidation; STREAM records are not liquidations.
+      message twice is one liquidation; STREAM records are not liquidations, nor are COIN-M
+      contracts the stream also sends (ADAUSD_PERP, a quantity in contracts).
     model: stg_binance__um_liquidations
     given:
       - input: source('binance', 'binance_um_liquidations')
@@ -191,6 +192,7 @@ unit_tests:
           - {symbol: BTCUSDT, _batch_id: B1, _file_row_number: 2, payload: '{"e":"forceOrder","E":1001,"o":{"s":"BTCUSDT","S":"SELL","X":"FILLED","z":"2","ap":"100.5","T":1000}}'}
           - {symbol: ETHUSDT, _batch_id: B1, _file_row_number: 1, payload: '{"e":"forceOrder","E":2001,"o":{"s":"ETHUSDT","S":"BUY","X":"FILLED","z":"0.5","ap":"10","T":2000}}'}
           - {symbol: STREAM, _batch_id: B1, _file_row_number: 1, payload: '{"r":1500,"c":"alive"}'}
+          - {symbol: ADAUSD_PERP, _batch_id: B1, _file_row_number: 1, payload: '{"e":"forceOrder","E":3001,"o":{"s":"ADAUSD_PERP","S":"SELL","X":"FILLED","z":"4","ap":"0.1447","T":3000}}'}
     expect:
       rows:
         - {contract_symbol: BTCUSDT, trade_time_ms: 1000, order_side: SELL, liquidated_side: long, notional_usdt: 201}

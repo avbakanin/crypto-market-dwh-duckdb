@@ -36,8 +36,10 @@ from ingestion.settings import warehouse_path
 from ingestion.warehouse import connect
 
 # Upper-case Latin letters and digits, or letters of another script (Binance lists
-# 币安人生USDT): no separator, dot or underscore can reach a path.
-SYMBOL_PATTERN = re.compile(r"(?:[A-Z0-9]|(?![\x00-\x7f])[^\W\d_])+")
+# 币安人生USDT), in parts joined by single underscores (the liquidation stream sent
+# ADAUSD_PERP on 2026-11-28, source note 144): no separator or dot can reach a path.
+_SYMBOL_PART = r"(?:[A-Z0-9]|(?![\x00-\x7f])[^\W\d_])+"
+SYMBOL_PATTERN = re.compile(rf"{_SYMBOL_PART}(?:_{_SYMBOL_PART})*")
 
 Connection = duckdb.DuckDBPyConnection
 

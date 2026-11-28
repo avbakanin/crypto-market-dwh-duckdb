@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import io
+import os
+import time
 import zipfile
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -632,3 +634,33 @@ def test_book_depth_duplicate_rows_reconcile_with_the_loader(landing: Path, tmp_
     with connect(tmp_path / "w.duckdb") as con:
         load_raw.ensure_raw_objects(con)
         assert load_raw.load_batch(con, raw, batch_dir, manifest) == []
+
+
+def test_daily_mode_leaves_a_dataset_to_its_running_backfill(landing: Path) -> None:
+    dataset = ea.UM_KLINES_1D
+    archive = FakeArchive()
+    archive.put(dataset, "BTCUSDT", "2026-11-20", [kline_row(ms("2026-11-20"), step_ms=DAY_MS)])
+    mark = dataset.output_dir / ea.BACKFILL_MARK
+    mark.parent.mkdir(parents=True)
+    mark.write_text("2026-11-27T00:00:00+00:00", encoding="utf-8")
+    clock = ea.as_of_clock()
+    assert ea.extract_dataset(archive, dataset, [], TODAY, False, clock) == []
+    assert archive.requests == []  # not even the probe
+    # a mark older than the limit is a dead backfill's: the daily mode goes on
+    old = time.time() - ea.BACKFILL_MARK_MAX_AGE_S - 60
+    os.utime(mark, (old, old))
+    assert ea.extract_dataset(archive, dataset, [], TODAY, False, clock) != []
+    # a backfill marks the dataset while it runs and removes the mark at the end
+    seen: list[bool] = []
+    real = ea._extract_dataset
+
+    def spy(*args: object) -> list[Path]:
+        seen.append(mark.is_file())
+        return real(*args)  # type: ignore[arg-type]
+
+    ea._extract_dataset = spy  # type: ignore[assignment]
+    try:
+        ea.extract_dataset(archive, dataset, [], TODAY, True, clock)
+    finally:
+        ea._extract_dataset = real
+    assert seen == [True] and not mark.exists()

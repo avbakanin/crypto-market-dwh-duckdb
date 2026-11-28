@@ -96,7 +96,9 @@ def ds(klines_root: Path) -> RawDataset:
 # --- inputs ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("symbol", ["BTCUSDT", "1000PEPEUSDT", "币安人生USDT"])
+@pytest.mark.parametrize(
+    "symbol", ["BTCUSDT", "1000PEPEUSDT", "币安人生USDT", "ADAUSD_PERP", "BTCUSDT_250328"]
+)
 def test_symbol_names_of_the_exchange_are_accepted(symbol: str) -> None:
     assert check_symbol(symbol) == symbol
 
@@ -109,7 +111,9 @@ def test_symbol_names_of_the_exchange_are_accepted(symbol: str) -> None:
         "BTC/USDT",
         "btcusdt",
         "",
-        "BTC_250328",
+        "_BTCUSDT",
+        "BTCUSDT_",
+        "BTC__USDT",
         "币安。USDT",
         "BTC USDT",
     ],

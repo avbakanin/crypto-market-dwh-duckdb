@@ -1,10 +1,12 @@
 -- USD-M liquidations from the stream, one row per distinct message. order_side SELL closes
 -- a long (longs liquidated), BUY closes a short. notional = filled quantity x average price.
+-- The stream also sent COIN-M contracts (ADAUSD_PERP on 2026-11-28, source note 144: a
+-- quantity in contracts, not coins): symbols with "_" are left out.
 
 with source as (
 
     select * from {{ source('binance', 'binance_um_liquidations') }}
-    where symbol <> 'STREAM'
+    where symbol <> 'STREAM' and not contains(symbol, '_')
 
 )
 

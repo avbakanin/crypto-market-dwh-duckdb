@@ -72,6 +72,11 @@ from ingestion.load_raw import SYMBOL_PATTERN
 from ingestion.universe import Rank, ever_ranked, metrics_days, read_ranks
 
 RETRY_DAYS = 40
+# A backfill marks its dataset's landing zone while it runs; the daily mode leaves such a
+# dataset alone (two writers would fetch the same days, and a dataset with nothing covered
+# yet would ask the daily run for its whole history). A mark this old is a dead backfill's.
+BACKFILL_MARK = ".backfill_running"
+BACKFILL_MARK_MAX_AGE_S = 48 * 3600
 ALIVE_DAYS = 15  # a contract with no 1d candle for this long is taken as delisted
 WORKERS = 16  # parallel downloads; a backfill passes --workers
 PROBE_SYMBOL = "BTCUSDT"
@@ -409,6 +414,29 @@ def extract_dataset(
     refetch: frozenset[str] = frozenset(),
 ) -> list[Path]:
     print(f"\n== {dataset.name} ==")
+    mark = dataset.output_dir / BACKFILL_MARK
+    if not backfill:
+        if mark.is_file() and time.time() - mark.stat().st_mtime < BACKFILL_MARK_MAX_AGE_S:
+            print(f"A backfill is running ({mark}): left to it")
+            return []
+        return _extract_dataset(source, dataset, ranks, today, backfill, next_as_of, refetch)
+    dataset.output_dir.mkdir(parents=True, exist_ok=True)
+    mark.write_text(datetime.now(UTC).isoformat(), encoding="utf-8")
+    try:
+        return _extract_dataset(source, dataset, ranks, today, backfill, next_as_of, refetch)
+    finally:
+        mark.unlink(missing_ok=True)
+
+
+def _extract_dataset(
+    source: ArchiveSource,
+    dataset: ArchiveDataset,
+    ranks: list[Rank],
+    today: date,
+    backfill: bool,
+    next_as_of: Callable[[], int],
+    refetch: frozenset[str],
+) -> list[Path]:
     wanted = wanted_days(dataset, source, ranks, today, backfill)
     if not wanted:
         print("Nothing wanted (no contracts, or no universe yet)")
