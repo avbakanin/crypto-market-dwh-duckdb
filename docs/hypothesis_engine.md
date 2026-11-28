@@ -68,6 +68,23 @@ used only from gate 6 on, as part of the forward record, never for selection.
   (not a cache, backed up), dbt staging and marts over both, a dashboard tab with the
   funnel (rules per gate) and calibration.
 
+## What the owner receives
+
+The owner trades; the system finds situations, matches today's contracts to them
+after the daily close and reports what history says. No orders.
+
+- Entry message (rules past gate 5): contract, situation (the rule in words), side,
+  horizon; historical cases, hit rate, median and mean net return; MAE p90 (the
+  leverage that would have survived, a stop beyond it) and MFE median (a target);
+  book depth at +-1 % and the position size that keeps slippage small; the probability
+  after corrections; CANDIDATE or SIGNAL.
+- The daily screener (untested situations) gets the same history per line: cases,
+  median net return, hit rate, MAE p90, marked "untested".
+- Trader's tools: stop and target from MAE / MFE, leverage survival, size from
+  volatility and depth, holding horizon. Classic indicators (RSI, breakouts, distance
+  from moving averages) enter the grammar as features, tested like any other.
+- Daily bars only: one entry decision a day (01:00 UTC), holds of 1-14 days.
+
 ## Order of work
 
 1. Book depth loaded; features of the new data in `int_um__features_daily` (or a
