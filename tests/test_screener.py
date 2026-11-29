@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -79,17 +79,19 @@ def test_sent_once_a_day_and_not_before_the_features(
     monkeypatch.setattr(screener, "read_today", lambda w, d: _read(w, d))
     out = tmp_path / "out"
     args = ["--out-dir", str(out), "--nothing-new-exit-code", "99"]
+    args += ["--candidates-dir", str(tmp_path / "candidates")]  # none registered
+    clock = lambda: datetime(2026, 11, 28, 0, 20, tzinfo=UTC)  # noqa: E731
 
     early = warehouse(tmp_path, [date(2026, 11, 27)])
-    assert screener.main([*args, "--warehouse", str(early)], today=lambda: DAY) == 99
+    assert screener.main([*args, "--warehouse", str(early)], clock=clock) == 99
     assert sent == [] and not out.exists()
 
     (tmp_path / "w.duckdb").unlink()
     ready = warehouse(tmp_path, [date(2026, 11, 27), DAY])
-    assert screener.main([*args, "--warehouse", str(ready)], today=lambda: DAY) == 0
+    assert screener.main([*args, "--warehouse", str(ready)], clock=clock) == 0
     assert len(sent) == 1 and "BTCUSDT" in sent[0]
     assert (out / "2026-11-28.txt").read_text(encoding="utf-8") == sent[0] + "\n"
-    assert screener.main([*args, "--warehouse", str(ready)], today=lambda: DAY) == 99
+    assert screener.main([*args, "--warehouse", str(ready)], clock=clock) == 99
     assert len(sent) == 1
 
 

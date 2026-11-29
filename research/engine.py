@@ -12,14 +12,17 @@ Gates, on fixed periods of the history (the data after them is the spent holdout
    every rule that ever reached gate 3, across grammar versions;
 4. matched placebo (evidence): beats the same rule on labels permuted within (contract,
    month, BTC regime), the placebo protocol of research.run on finer groups;
-5. de-duplication (filter): of survivors with event sets of Jaccard > 0.5, the best stays.
+5. de-duplication (filter): of survivors whose (day, contract) events overlap by Jaccard
+   > 0.5, or that take the same side on mostly the same days (Jaccard of event days > 0.5:
+   one market situation, one bet), the best stays.
 
 Every rule of the grammar is recorded in the hypothesis ledger (research/ledger.py) once,
 whatever gate it reaches. Its first evaluation (gates 1-2, validation statistics) is kept
 append-only in data/research/engine/results.jsonl and never re-scored: the periods are
 fixed, so a weekly run evaluates only rules a new grammar version adds, then re-runs gates
 3-5 (they depend on the whole family). A run writes data/research/engine/<run_id>/.
-Survivors are candidates, not signals: registration and the forward record come next.
+Survivors register as candidates (signals/candidates.py: a paper record, gates 6-7).
+The probability quoted for an entry: empirical Bayes over the gate-3 family (family_prior).
 
 Event costs (decided 2026-11-29): per side the larger of the labels' slippage model and a
 book-depth estimate, 0.5 x 1 % x order / min(bid, ask depth within 1 %) on the entry day;
@@ -47,7 +50,7 @@ from research.grammar import Rule
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ENGINE_DIR = ledger.RESEARCH_DIR / "engine"
-LABEL_NAMES = ("nl", "ns", "mael", "maes", "cost")
+LABEL_NAMES = ("nl", "ns", "mael", "maes", "mfel", "mfes", "cost")
 
 TAKER_FEE_BPS = 5  # dbt var taker_fee_bps
 ORDER_USD = 10_000  # dbt var slippage_order_usd
@@ -72,41 +75,63 @@ class Settings:
     placebo_draws: int = 1_000
     placebo_alpha: float = 0.05
     max_jaccard: float = 0.5
+    max_day_jaccard: float = 0.5  # of the event days of two rules on the same side
     seed: int = SEED
 
 
 # --- the panel ------------------------------------------------------------------------
 
 
-def read_panel(warehouse: Path, horizons: Sequence[int] = grammar.HORIZONS) -> pd.DataFrame:
-    """Features of both feature models, wide labels with event costs, sorted by day."""
+def connect(warehouse: Path):
+    """The warehouse, read-only (fails while the pipeline writes it)."""
     import duckdb
 
-    with duckdb.connect(str(warehouse), read_only=True) as con:
-        con.execute("set TimeZone = 'UTC'")
-        features = con.execute(
-            "select f.*, s.* exclude (decision_date, symbol, turnover_rank) "
-            "from staging.int_um__features_daily as f "
-            "left join staging.int_um__structure_features_daily as s "
-            "using (decision_date, symbol)"
-        ).df()
-        labels = con.execute(
-            "select decision_date, symbol, horizon_days, net_return_long::double as nl, "
-            "net_return_short::double as ns, mae_long::double as mael, "
-            "mae_short::double as maes, cost_return::double as cost "
-            "from marts.fct_um_forward_returns "
-            f"where horizon_days in ({', '.join(map(str, horizons))})"
-        ).df()
-        depth = con.execute(
-            "select contract_symbol as symbol, trade_date as decision_date, "
-            "least(bid_depth_1pct_usdt, ask_depth_1pct_usdt)::double as depth_side_1pct "
-            "from staging.int_um__book_depth_daily where hours_present >= 20"
-        ).df()
+    con = duckdb.connect(str(warehouse), read_only=True)
+    con.execute("set TimeZone = 'UTC'")
+    return con
+
+
+def read_features(con, since: date | None = None) -> pd.DataFrame:
+    """Features of both feature models per (decision day, member), with the day's ranks."""
+    where = "" if since is None else f"where f.decision_date >= '{since.isoformat()}'"
+    features = con.execute(
+        "select f.*, s.* exclude (decision_date, symbol, turnover_rank) "
+        "from staging.int_um__features_daily as f "
+        "left join staging.int_um__structure_features_daily as s "
+        f"using (decision_date, symbol) {where}"
+    ).df()
     extra = tuple(c for c in features.columns if c not in ("decision_date", "symbol"))
-    panel = event_study.attach_labels(data.feature_panel(features, extra=extra), labels)
+    return data.feature_panel(features, extra=extra)
+
+
+def read_labels(con, horizons: Sequence[int] = grammar.HORIZONS) -> pd.DataFrame:
+    """Wide labels <name>_<h> per (decision day, member), event costs applied."""
+    labels = con.execute(
+        "select decision_date, symbol, horizon_days, net_return_long::double as nl, "
+        "net_return_short::double as ns, mae_long::double as mael, "
+        "mae_short::double as maes, mfe_long::double as mfel, mfe_short::double as mfes, "
+        "cost_return::double as cost from marts.fct_um_forward_returns "
+        f"where horizon_days in ({', '.join(map(str, horizons))})"
+    ).df()
+    depth = con.execute(
+        "select contract_symbol as symbol, trade_date as decision_date, "
+        "least(bid_depth_1pct_usdt, ask_depth_1pct_usdt)::double as depth_side_1pct "
+        "from staging.int_um__book_depth_daily where hours_present >= 20"
+    ).df()
+    keys = labels[["decision_date", "symbol"]].drop_duplicates()
+    keys["decision_date"] = pd.to_datetime(keys["decision_date"])
+    wide = event_study.attach_labels(keys, labels)
     depth["decision_date"] = pd.to_datetime(depth["decision_date"])
-    panel = panel.merge(depth, on=["decision_date", "symbol"], how="left")
-    return apply_event_costs(panel, horizons)
+    wide = wide.merge(depth, on=["decision_date", "symbol"], how="left")
+    return apply_event_costs(wide, horizons)
+
+
+def read_panel(warehouse: Path, horizons: Sequence[int] = grammar.HORIZONS) -> pd.DataFrame:
+    """Features of both feature models with wide labels and event costs."""
+    with connect(warehouse) as con:
+        features = read_features(con)
+        labels = read_labels(con, horizons)
+    return features.merge(labels, on=["decision_date", "symbol"], how="left")
 
 
 def apply_event_costs(panel: pd.DataFrame, horizons: Iterable[int]) -> pd.DataFrame:
@@ -167,7 +192,13 @@ class Frame:
             for side in grammar.SIDES
             for h in horizons
         }
+        self.mfe = {
+            (side, h): sub[f"{'mfel' if side == 'long' else 'mfes'}_{h}"].to_numpy(dtype=float)
+            for side in grammar.SIDES
+            for h in horizons
+        }
         self.cost = {h: sub[f"cost_{h}"].to_numpy(dtype=float) for h in horizons}
+        self._base: dict[tuple[str, int], np.ndarray] = {}
 
     def x(self, feature: str) -> np.ndarray:
         if feature not in self._x:
@@ -176,12 +207,19 @@ class Frame:
 
     def mask(self, conditions: tuple[grammar.Condition, ...]) -> np.ndarray:
         """Rows meeting every condition (a missing feature or threshold meets none)."""
-        hit = np.ones(self.n, dtype=bool)
-        for c in conditions:
-            threshold = self.th.values[(c.feature, c.q)][self.month_index]
-            x = self.x(c.feature)
-            hit &= (x < threshold) if c.below else (x > threshold)
-        return hit
+        return grammar.mask(self.th, self.month_index, self.x, conditions)
+
+    def base(self, column: tuple[str, int]) -> np.ndarray:
+        """Per row: the mean net of every member of its day on that side and horizon (the
+        day's random member; what a rule earns beyond it is selection, not the market)."""
+        if column not in self._base:
+            net = self.net[column]
+            valid = ~np.isnan(net)
+            sums = np.bincount(self.day[valid], weights=net[valid], minlength=self.n_days)
+            counts = np.bincount(self.day[valid], minlength=self.n_days)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                self._base[column] = (sums / counts)[self.day]
+        return self._base[column]
 
 
 def prepare(panel: pd.DataFrame, features: Iterable[str]) -> pd.DataFrame:
@@ -377,25 +415,37 @@ def placebo(frame: Frame, rules: list[Rule], s: Settings) -> list[float]:
     return ((1 + above) / (1 + s.placebo_draws)).tolist()
 
 
-def deduplicate(frame: Frame, rules: list[Rule], max_jaccard: float) -> list[Rule]:
-    """Rules in order of preference; a rule whose event set overlaps a kept one by more
-    than max_jaccard is dropped."""
-    kept: list[tuple[Rule, np.ndarray]] = []
+def deduplicate(
+    frame: Frame, rules: list[Rule], max_jaccard: float, max_day_jaccard: float
+) -> list[Rule]:
+    """Rules in order of preference; a rule is dropped when its (day, contract) events
+    overlap a kept rule's by more than max_jaccard (Jaccard), or when it takes the same side
+    as a kept rule on mostly the same days (Jaccard of the event days > max_day_jaccard):
+    other coins on the days of the same market situation are the same bet (source note 145:
+    the daily results of such rules move together, whatever the coins or the horizon)."""
+    kept: list[tuple[Rule, np.ndarray, np.ndarray]] = []
     for rule in rules:
-        events = np.flatnonzero(frame.mask(rule.conditions))
+        hit = frame.mask(rule.conditions)
+        events, days = np.flatnonzero(hit), np.unique(frame.day[hit])
         if all(
-            len(np.intersect1d(events, other, assume_unique=True))
-            <= max_jaccard * len(np.union1d(events, other))
-            for _, other in kept
+            jaccard(events, other) <= max_jaccard
+            and (rule.side != other_rule.side or jaccard(days, other_days) <= max_day_jaccard)
+            for other_rule, other, other_days in kept
         ):
-            kept.append((rule, events))
-    return [rule for rule, _ in kept]
+            kept.append((rule, events, days))
+    return [rule for rule, _, _ in kept]
+
+
+def jaccard(a: np.ndarray, b: np.ndarray) -> float:
+    """Of two sorted sets of unique integers."""
+    union = len(np.union1d(a, b))
+    return len(np.intersect1d(a, b, assume_unique=True)) / union if union else 0.0
 
 
 def summary(frame: Frame, rule: Rule) -> dict:
     """The rule over the whole period (discovery and validation): what a message quotes."""
     column = (rule.side, rule.horizon)
-    net, mae = frame.net[column], frame.mae[column]
+    net, mae, mfe = frame.net[column], frame.mae[column], frame.mfe[column]
     hit = frame.mask(rule.conditions) & ~np.isnan(net)
     return {
         "events": int(hit.sum()),
@@ -403,8 +453,73 @@ def summary(frame: Frame, rule: Rule) -> dict:
         "mean_net": float(net[hit].mean()),
         "median_net": float(np.median(net[hit])),
         "hit_rate": float((net[hit] > 0).mean()),
+        "mean_excess": float(np.nanmean(net[hit] - frame.base(column)[hit])),
         "mae_p10": float(np.quantile(mae[hit], 0.10)),
+        "mfe_median": float(np.nanmedian(mfe[hit])),
     }
+
+
+# --- probability of an entry: empirical Bayes over the gate-3 family ------------------
+
+
+def family_prior(val: Frame, family: list[tuple[dict, Rule]]) -> dict:
+    """Priors from every rule that reached gate 3 (selected on discovery, so its validation
+    numbers are unbiased): normal for the mean net, beta for the hit rate, by the method of
+    moments; the effective size of a rule's evidence is its number of event days."""
+    means = np.array([r["val_mean"] for r, _ in family], dtype=float)
+    se = np.array([standard_error(r) for r, _ in family], dtype=float)
+    tau2 = max(float(np.var(means, ddof=1)) - float(np.mean(se**2)), 1e-6)
+    hits = [validation_hits(val, rule) for _, rule in family]
+    rates = np.array([h for h, _ in hits], dtype=float)
+    days = np.maximum(np.array([d for _, d in hits], dtype=float), 1)
+    p = float(rates.mean())
+    between = float(np.var(rates, ddof=1)) - float(np.mean(p * (1 - p) / days))
+    concentration = 1_000.0 if between <= 0 else min(max(p * (1 - p) / between - 1, 2.0), 1e3)
+    return {
+        "rules": len(family),
+        "mean": float(means.mean()),
+        "sd": math.sqrt(tau2),
+        "hit_alpha": p * concentration,
+        "hit_beta": (1 - p) * concentration,
+    }
+
+
+def standard_error(record: dict) -> float:
+    """Of the validation mean, from its 95 % bootstrap interval."""
+    return (record["val_ci_high"] - record["val_ci_low"]) / (2 * 1.959964)
+
+
+def validation_hits(val: Frame, rule: Rule) -> tuple[float, int]:
+    """Hit rate of the validation events and their number of distinct days."""
+    net = val.net[(rule.side, rule.horizon)]
+    hit = val.mask(rule.conditions) & ~np.isnan(net)
+    if not hit.any():
+        return 0.5, 0
+    return float((net[hit] > 0).mean()), int(np.unique(val.day[hit]).size)
+
+
+def posterior(record: dict, hits: tuple[float, int], prior: dict) -> dict:
+    """The rule's validation evidence on the family prior (the winner's curse shrinkage):
+    mean net normal, hit rate beta. p_edge = P(mean net > 0), p_hit = expected hit rate."""
+    se2 = standard_error(record) ** 2
+    weight = prior["sd"] ** 2 / (prior["sd"] ** 2 + se2)
+    mean = prior["mean"] + weight * (record["val_mean"] - prior["mean"])
+    sd = math.sqrt(weight * se2)
+    rate, days = hits
+    alpha = prior["hit_alpha"] + rate * days
+    beta = prior["hit_beta"] + (1 - rate) * days
+    return {
+        "mean": mean,
+        "sd": sd,
+        "p_edge": normal_cdf(mean / sd),
+        "hit_alpha": alpha,
+        "hit_beta": beta,
+        "p_hit": alpha / (alpha + beta),
+    }
+
+
+def normal_cdf(z: float) -> float:
+    return 0.5 * math.erfc(-z / math.sqrt(2))
 
 
 @dataclass
@@ -413,6 +528,7 @@ class Outcome:
     table: pd.DataFrame  # every record: gates passed in this run
     survivors: list[dict]
     funnel: dict
+    prior: dict | None  # of the gate-3 family; None while it has fewer than 2 rules
 
 
 def run(
@@ -441,8 +557,10 @@ def run(
     )
     p4 = dict(zip(passed3, placebo(full, [family_rules[h] for h in passed3], s), strict=True))
     passed4 = [h for h in passed3 if p4[h] < s.placebo_alpha]
-    kept = deduplicate(full, [family_rules[h] for h in passed4], s.max_jaccard)
+    kept = deduplicate(full, [family_rules[h] for h in passed4], s.max_jaccard, s.max_day_jaccard)
     passed5 = {r.hash for r in kept}
+    family = [(records[h], family_rules[h]) for h in q]
+    prior = family_prior(val, family) if len(family) >= 2 else None
 
     table = pd.DataFrame(
         [
@@ -471,6 +589,9 @@ def run(
             "bh_q": q[rule.hash],
             "placebo_p": p4[rule.hash],
             "full_period": summary(full, rule),
+            "posterior": (
+                posterior(records[rule.hash], validation_hits(val, rule), prior) if prior else None
+            ),
         }
         for rule in kept
     ]
@@ -485,7 +606,7 @@ def run(
         "gate4": len(passed4),
         "gate5": len(kept),
     }
-    return Outcome(new_records, table, survivors, funnel)
+    return Outcome(new_records, table, survivors, funnel, prior)
 
 
 # --- records on disk ------------------------------------------------------------------
@@ -530,6 +651,7 @@ def record_run(
         "week": week.isoformat(),
         "grammar_version": grammar.GRAMMAR_VERSION,
         "funnel": outcome.funnel,
+        "family_prior": outcome.prior,
         "settings": {k: str(v) if isinstance(v, date) else v for k, v in asdict(s).items()},
         **extra,
     }
@@ -560,6 +682,9 @@ def main(argv: Sequence[str] | None = None, today: Callable[[], date] = utc_toda
     parser.add_argument(
         "--warehouse", type=Path, default=PROJECT_ROOT / "warehouse" / "crypto_dwh.duckdb"
     )
+    parser.add_argument(
+        "--candidates-dir", type=Path, default=PROJECT_ROOT / "data" / "signals" / "candidates"
+    )
     args = parser.parse_args(argv)
 
     week = week_of(today())
@@ -580,7 +705,12 @@ def main(argv: Sequence[str] | None = None, today: Callable[[], date] = utc_toda
         "git": git_state(),
     }
     out_dir = record_run(outcome, rules, run_id, week, s, extra)
+    from signals import candidates
+
+    registry = args.candidates_dir / "registry.jsonl"
+    new = candidates.register(outcome.survivors, run_id, today(), registry)
     print(json.dumps(outcome.funnel))
+    print(f"registered as candidates: {len(new)} (entries from the next decision day)")
     for survivor in outcome.survivors:
         print(
             f"{survivor['text']}: val mean {survivor['val_mean']:.4f}, "

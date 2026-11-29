@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import combinations
 
@@ -139,6 +140,22 @@ def neighbours(conditions: tuple[Condition, ...]) -> list[tuple[Condition, ...]]
                 moved = Condition(c.feature, tail[j])
                 out.append(conditions[:i] + (moved,) + conditions[i + 1 :])
     return out
+
+
+def mask(
+    th: Thresholds,
+    month_index: np.ndarray,
+    x: Callable[[str], np.ndarray],
+    conditions: tuple[Condition, ...],
+) -> np.ndarray:
+    """Rows meeting every condition (a missing value or threshold meets none). `x` gives a
+    feature's values for the rows; month_index points each row to its month's thresholds."""
+    hit = np.ones(len(month_index), dtype=bool)
+    for c in conditions:
+        threshold = th.values[(c.feature, c.q)][month_index]
+        values = x(c.feature)
+        hit &= (values < threshold) if c.below else (values > threshold)
+    return hit
 
 
 def month_number(dates: pd.Series) -> np.ndarray:

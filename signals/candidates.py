@@ -1,0 +1,590 @@
+"""Candidates: engine rules past gate 5 in a paper record, gates 6-7 (docs/hypothesis_engine.md).
+
+data/signals/candidates/ (not a cache, backed up with data/signals):
+- registry.jsonl, append-only: a survivor registers once, on the day of the engine run
+  that first kept it (research/engine.py), with its history and its posterior on the
+  gate-3 family. Its entries start on the next decision day.
+- log/<D>.json, written once per decision day before the entry (01:00 UTC) and chained by
+  hash like the forward test's log (signals/journal.py): per registered rule the members
+  meeting its condition on D, with the probabilities quoted that day (calibration), or
+  missed (no run before the entry), or inactive (killed or demoted).
+- status.json, derived (rebuilt from the log and the labels every day): per rule the
+  closed trades, the posterior and the gate 6/7 state; per entry its outcome. The
+  dashboard reads it through dbt.
+
+Gate 6 (evidence, forward): the posterior P(mean net > 0) is the registration posterior
+updated by the closed trades (normal, block-bootstrap standard error by day). A rule is
+ready for promotion after >= 100 closed trades and >= 183 days with P >= 0.95; it is killed
+when P < 0.2 at any point after >= 30 closed trades. A ready rule becomes a SIGNAL only
+by the owner's line in config/candidate_promotions.csv. Gate 7: a signal is demoted when
+its last 90 days of trades alone (flat prior) give P(mean net > 0) < 0.2: on the
+registration prior a decay would hide for months (90 days at -3 % a trade still read 0.67).
+Killed and demoted are final.
+Event costs and labels are the engine's (research.engine.read_labels).
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import numpy as np
+import pandas as pd
+
+from research import grammar, stats
+from research.config import MAINTENANCE_MARGIN, SEED
+from research.grammar import Rule
+from signals import journal
+from signals.models import create_once
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CANDIDATES_DIR = PROJECT_ROOT / "data" / "signals" / "candidates"
+PROMOTIONS = PROJECT_ROOT / "config" / "candidate_promotions.csv"
+
+ENTRIES, NO_ENTRIES, MISSED, INACTIVE = "entries", "no_entries", "missed", "inactive"
+CANDIDATE, READY, SIGNAL, KILLED, DEMOTED = "candidate", "ready", "signal", "killed", "demoted"
+ACTIVE = (CANDIDATE, READY, SIGNAL)
+
+PROMOTE_MIN_TRADES = 100
+PROMOTE_MIN_DAYS = 183  # as the forward test (signals/registry.py)
+PROMOTE_P = 0.95
+KILL_MIN_TRADES = 30
+KILL_P = 0.20
+DEMOTE_WINDOW_DAYS = 90
+DEMOTE_P = 0.20  # of the 90-day window alone (flat prior), as the kill line
+SAMPLES = 2_000
+SLIPPAGE_LIMIT_BPS = 10  # the size quoted per entry keeps the book's slippage below this
+DEPTH_SLIPPAGE_BPS = 50  # research.engine.DEPTH_SLIPPAGE_BPS: half the 1 % band
+ENTRIES_SHOWN = 6
+MAX_LEVERAGE = 20
+EPOCH = date(1970, 1, 1)
+# No prior: the window's evidence alone (a sd this wide leaves the forward estimate as is).
+FLAT = {"mean": 0.0, "sd": 1e6, "hit_alpha": 1.0, "hit_beta": 1.0}
+
+
+class CandidateError(RuntimeError):
+    """The registry or the log is not what it must be: nothing is logged until fixed."""
+
+
+# --- registry -------------------------------------------------------------------------
+
+
+def read_registry(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def register(survivors: list[dict], run_id: str, day: date, path: Path) -> list[dict]:
+    """Append the survivors not registered yet; the new registrations."""
+    known = {r["hash"] for r in read_registry(path)}
+    new = [
+        {
+            "hash": s["hash"],
+            "text": s["text"],
+            "definition": s["definition"],
+            "registered_on": day.isoformat(),
+            "run_id": run_id,
+            "history": s["full_period"],
+            "posterior": s["posterior"],
+        }
+        for s in survivors
+        if s["hash"] not in known and s.get("posterior")
+    ]
+    if new:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as out:
+            for entry in new:
+                out.write(json.dumps(entry, sort_keys=True) + "\n")
+    return new
+
+
+def followed_on(registry: list[dict], day: date) -> list[dict]:
+    """Rules whose entries are logged on `day`: registered before it."""
+    return [r for r in registry if date.fromisoformat(r["registered_on"]) < day]
+
+
+def read_promotions(path: Path = PROMOTIONS) -> dict[str, date]:
+    """The owner's confirmations: rule hash -> the day it became a signal."""
+    if not path.is_file():
+        return {}
+    with path.open(encoding="utf-8", newline="") as rows:
+        return {r["hash"]: date.fromisoformat(r["promoted_on"]) for r in csv.DictReader(rows)}
+
+
+# --- the log --------------------------------------------------------------------------
+
+
+def first_day(registry: list[dict]) -> date | None:
+    days = [date.fromisoformat(r["registered_on"]) for r in registry]
+    return min(days) + timedelta(days=1) if days else None
+
+
+def verify(log_dir: Path, registry: list[dict]) -> tuple[date | None, str]:
+    """Check the chain from the first decision day; the last logged day and its hash."""
+    previous_hash, previous_day = journal.GENESIS, None
+    start = first_day(registry)
+    for day in journal.logged_days(log_dir):
+        expected = start if previous_day is None else previous_day + timedelta(days=1)
+        if day != expected:
+            raise CandidateError(f"candidate log jumps to {day}, expected {expected}")
+        body = journal.path_for(log_dir, day).read_bytes()
+        document = json.loads(body)
+        if document.get("decision_date") != day.isoformat():
+            raise CandidateError(f"{day}.json: decision_date {document.get('decision_date')}")
+        if document.get("prev_sha256") != previous_hash:
+            raise CandidateError(f"{day}.json: chain broken (previous day's file changed)")
+        rules = document.get("rules", [])
+        expected_rules = sorted(r["hash"] for r in followed_on(registry, day))
+        if sorted(r["hash"] for r in rules) != expected_rules:
+            raise CandidateError(f"{day}.json: rules differ from the registry")
+        logged_at = datetime.fromisoformat(document["logged_at"])
+        if any(r["status"] != MISSED for r in rules) and logged_at >= journal.entry_time(day):
+            raise CandidateError(f"{day}.json: entries logged after the entry time")
+        previous_hash, previous_day = journal.sha256_bytes(body), day
+    return previous_day, previous_hash
+
+
+def write_day(log_dir: Path, day: date, rules: list[dict], prev_sha256: str, now: datetime) -> str:
+    document = {
+        "decision_date": day.isoformat(),
+        "entry_time": journal.entry_time(day).isoformat(),
+        "logged_at": now.astimezone(UTC).isoformat(),
+        "prev_sha256": prev_sha256,
+        "rules": sorted(rules, key=lambda r: r["hash"]),
+    }
+    body = journal.encode(document)
+    create_once(journal.path_for(log_dir, day), body)
+    return journal.sha256_bytes(body)
+
+
+def read_log(log_dir: Path) -> list[dict]:
+    days = journal.logged_days(log_dir)
+    return [json.loads(journal.path_for(log_dir, d).read_bytes()) for d in days]
+
+
+def logged_entries(documents: Iterable[dict]) -> pd.DataFrame:
+    """One row per logged entry: decision_date, hash, symbol, side, horizon, quoted p."""
+    rows = [
+        {
+            "decision_date": pd.Timestamp(doc["decision_date"]),
+            "hash": rule["hash"],
+            "side": rule["side"],
+            "horizon": rule["horizon_days"],
+            "p_edge": rule["p_edge"],
+            "p_hit": rule["p_hit"],
+            **entry,
+        }
+        for doc in documents
+        for rule in doc["rules"]
+        if rule["status"] == ENTRIES
+        for entry in rule["entries"]
+    ]
+    columns = ["decision_date", "hash", "side", "horizon", "p_edge", "p_hit", "symbol"]
+    frame = pd.DataFrame(rows) if rows else pd.DataFrame(columns=[*columns, "turnover_rank"])
+    frame["decision_date"] = pd.to_datetime(frame["decision_date"]).astype("datetime64[ns]")
+    return frame
+
+
+# --- outcomes and gates 6-7 -----------------------------------------------------------
+
+
+def outcomes(entries: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFrame:
+    """Entries with their net, MAE and MFE once the label exists (closed)."""
+    out = entries.reset_index(drop=True)
+    labels = labels.assign(
+        decision_date=pd.to_datetime(labels["decision_date"]).astype("datetime64[ns]")
+    )
+    merged = out.merge(labels, on=["decision_date", "symbol"], how="left")
+    side = merged["side"].to_numpy()
+    horizon = merged["horizon"].to_numpy()
+    for name, (long_column, short_column) in {
+        "net": ("nl", "ns"),
+        "mae": ("mael", "maes"),
+        "mfe": ("mfel", "mfes"),
+    }.items():
+        values = np.full(len(merged), np.nan)
+        for h in np.unique(horizon):
+            for side_name, column in (("long", long_column), ("short", short_column)):
+                pick = (horizon == h) & (side == side_name)
+                if f"{column}_{int(h)}" in merged:
+                    values[pick] = merged[f"{column}_{int(h)}"].to_numpy(dtype=float)[pick]
+        out[name] = values
+    out["closed"] = ~np.isnan(out["net"].to_numpy(dtype=float))
+    return out
+
+
+def day_numbers(frame: pd.DataFrame) -> np.ndarray:
+    return frame["decision_date"].to_numpy().astype("datetime64[D]").astype(np.int64)
+
+
+def update(prior: dict, closed: pd.DataFrame, horizon: int) -> dict:
+    """The registration posterior updated by closed trades: mean net (normal, standard
+    error from a block bootstrap over decision days) and hit rate (beta, weighted to the
+    number of distinct days)."""
+    mean, sd = prior["mean"], prior["sd"]
+    alpha, beta = prior["hit_alpha"], prior["hit_beta"]
+    net = closed["net"].to_numpy(dtype=float)
+    days = day_numbers(closed)
+    n_days = int(np.unique(days).size)
+    if n_days >= 2:
+        offset = days - days.min()
+        span = int(offset.max()) + 1
+        sums = np.bincount(offset, weights=net, minlength=span)
+        counts = np.bincount(offset, minlength=span).astype(float)
+        index = stats.bootstrap_index(span, max(7, horizon), SAMPLES, SEED)
+        forward, boot = stats.block_bootstrap_sums(sums, counts, index)
+        se = float(np.std(boot, ddof=1))
+        if se > 0:
+            precision = 1 / sd**2 + 1 / se**2
+            mean = (mean / sd**2 + forward / se**2) / precision
+            sd = math.sqrt(1 / precision)
+    if len(net):
+        weight = n_days / len(net)
+        hits = float((net > 0).sum())
+        alpha += hits * weight
+        beta += (len(net) - hits) * weight
+    return {
+        "mean": mean,
+        "sd": sd,
+        "p_edge": 0.5 * math.erfc(-mean / sd / math.sqrt(2)),
+        "hit_alpha": alpha,
+        "hit_beta": beta,
+        "p_hit": alpha / (alpha + beta),
+    }
+
+
+@dataclass
+class State:
+    state: str
+    since: date | None
+    posterior: dict
+    closed: int
+    days_running: int
+
+
+def rule_state(
+    registration: dict, closed: pd.DataFrame, today: date, promoted_on: date | None
+) -> State:
+    """Gates 6-7 from the closed trades (sorted by decision day): killed or demoted at the
+    first day the rule crossed the line, ready, a signal, or still a candidate."""
+    prior, horizon = registration["posterior"], int(registration["definition"]["horizon"])
+    registered = date.fromisoformat(registration["registered_on"])
+    closed = closed.sort_values("decision_date", kind="stable").reset_index(drop=True)
+    days = day_numbers(closed)
+    days_running = (today - registered).days
+    for day in np.unique(days):
+        seen = closed.iloc[: int(np.searchsorted(days, day, side="right"))]
+        on = EPOCH + timedelta(days=int(day))
+        if len(seen) >= KILL_MIN_TRADES and update(prior, seen, horizon)["p_edge"] < KILL_P:
+            return State(KILLED, on, update(prior, seen, horizon), len(seen), days_running)
+        if promoted_on is not None and on >= promoted_on:
+            first = int(np.searchsorted(days, day - DEMOTE_WINDOW_DAYS, side="right"))
+            if update(FLAT, seen.iloc[first:], horizon)["p_edge"] < DEMOTE_P:
+                return State(DEMOTED, on, update(prior, seen, horizon), len(seen), days_running)
+    post = update(prior, closed, horizon)
+    if promoted_on is not None:
+        return State(SIGNAL, promoted_on, post, len(closed), days_running)
+    ready = (
+        len(closed) >= PROMOTE_MIN_TRADES
+        and days_running >= PROMOTE_MIN_DAYS
+        and post["p_edge"] >= PROMOTE_P
+    )
+    return State(READY if ready else CANDIDATE, None, post, len(closed), days_running)
+
+
+def states(
+    registry: list[dict], scored: pd.DataFrame, today: date, promotions: dict[str, date]
+) -> dict[str, State]:
+    out = {}
+    for registration in registry:
+        pick = scored["hash"].to_numpy() == registration["hash"]
+        mine = scored.loc[pick & scored["closed"].to_numpy(dtype=bool)]
+        out[registration["hash"]] = rule_state(
+            registration, mine, today, promotions.get(registration["hash"])
+        )
+    return out
+
+
+# --- today's entries ------------------------------------------------------------------
+
+
+def todays_entries(features: pd.DataFrame, rules: list[Rule], day: date) -> list[list[dict]]:
+    """Members of `day` meeting each rule, by turnover rank. `features` holds every decision
+    day up to `day` (the thresholds read the months before)."""
+    names = sorted({c.feature for r in rules for c in r.conditions})
+    features = features.sort_values(["decision_date", "symbol"], kind="stable")
+    features = features.reset_index(drop=True)
+    for f in names:
+        features[f] = np.asarray(pd.to_numeric(features[f], errors="coerce"), dtype=float)
+    th = grammar.thresholds(features, tuple(names))
+    pick = features["decision_date"].to_numpy() == np.datetime64(day, "ns")
+    today = features.loc[pick].reset_index(drop=True)
+    month_index = th.month_index(cast(pd.Series, today["decision_date"]))
+
+    def x(feature: str) -> np.ndarray:
+        return today[feature].to_numpy(dtype=float)
+
+    symbols = today["symbol"].to_numpy()
+    ranks = today["turnover_rank"].to_numpy()
+    out = []
+    for rule in rules:
+        hit = np.flatnonzero(grammar.mask(th, month_index, x, rule.conditions))
+        hit = hit[np.argsort(ranks[hit], kind="stable")]
+        out.append([{"symbol": str(symbols[i]), "turnover_rank": int(ranks[i])} for i in hit])
+    return out
+
+
+def day_rules(
+    followed: list[dict], found: list[list[dict]] | None, current: dict[str, State]
+) -> list[dict]:
+    """The log's rules of a day: entries (or none) of active rules, inactive ones, or every
+    rule missed when `found` is None."""
+    rules = []
+    for i, registration in enumerate(followed):
+        state = current[registration["hash"]]
+        rule = {
+            "hash": registration["hash"],
+            "side": registration["definition"]["side"],
+            "horizon_days": registration["definition"]["horizon"],
+            "state": state.state,
+            "p_edge": state.posterior["p_edge"],
+            "p_hit": state.posterior["p_hit"],
+        }
+        if found is None:
+            rule.update(status=MISSED, entries=[])
+        elif state.state not in ACTIVE:
+            rule.update(status=INACTIVE, entries=[])
+        else:
+            rule.update(status=ENTRIES if found[i] else NO_ENTRIES, entries=found[i])
+        rules.append(rule)
+    return rules
+
+
+# --- the message ----------------------------------------------------------------------
+
+
+def pct(value: float | None, spec: str = "+.1%") -> str:
+    return "n/a" if value is None or pd.isna(value) else format(value, spec)
+
+
+def leverage(mae_p10: float) -> int:
+    """The highest leverage whose isolated position survives the MAE p10."""
+    return max(1, min(MAX_LEVERAGE, math.floor(1 / (abs(mae_p10) + MAINTENANCE_MARGIN))))
+
+
+def entry_line(entry: dict, depth: dict[str, float]) -> str:
+    side_depth = depth.get(entry["symbol"])
+    if side_depth is None or pd.isna(side_depth):
+        book = "no book depth"
+    else:
+        size = side_depth * SLIPPAGE_LIMIT_BPS / DEPTH_SLIPPAGE_BPS
+        book = (
+            f"depth ±1 % ${side_depth / 1e6:.1f}M, "
+            f"<= ${size / 1e3:,.0f}k at {SLIPPAGE_LIMIT_BPS} bps"
+        )
+    return f"{entry['symbol']} (#{entry['turnover_rank']}, {book})"
+
+
+def rule_block(registration: dict, logged: dict, state: State, depth: dict[str, float]) -> str:
+    history, post = registration["history"], state.posterior
+    timing = (
+        " - market timing: no better than the day's average member"
+        if history["mean_excess"] < 0.2 * history["mean_net"]
+        else ""
+    )
+    side = registration["definition"]["side"].upper()
+    entries = logged["entries"]
+    shown = ", ".join(entry_line(e, depth) for e in entries[:ENTRIES_SHOWN])
+    more = f" +{len(entries) - ENTRIES_SHOWN} more" if len(entries) > ENTRIES_SHOWN else ""
+    return "\n".join(
+        [
+            f"{registration['text'].split(' -> ')[0]} -> {side} "
+            f"{registration['definition']['horizon']}d · {state.state.upper()}",
+            f"  P(edge>0) {post['p_edge']:.2f}, hit ~{post['p_hit']:.0%}, expected net "
+            f"{pct(post['mean'])} · history {history['events']:,} cases: median "
+            f"{pct(history['median_net'])}, mean {pct(history['mean_net'])}, vs the day's "
+            f"average member {pct(history['mean_excess'])}{timing}",
+            f"  stop beyond MAE p10 {pct(history['mae_p10'], '.0%')} (survives <= "
+            f"{leverage(history['mae_p10'])}x) · target MFE median "
+            f"{pct(history['mfe_median'], '+.0%')}"
+            f" · forward {state.closed} closed since {registration['registered_on']}",
+            f"  {shown}{more}",
+        ]
+    )
+
+
+def section(
+    day: date,
+    registry: list[dict],
+    document: dict,
+    current: dict[str, State],
+    depth: dict[str, float],
+) -> str:
+    by_hash = {r["hash"]: r for r in registry}
+    logged = [r for r in document["rules"] if r["status"] == ENTRIES]
+    head = (
+        f"🧪 CANDIDATE - tested rules in a paper record, not signals; entry "
+        f"{journal.entry_time(day):%Y-%m-%d %H:%M} UTC (02:00 UTC+1)"
+    )
+    if document["rules"] and all(r["status"] == MISSED for r in document["rules"]):
+        return f"{head}\nmissed: logged after the entry time, no entries recorded."
+    if not logged:
+        followed = sum(r["status"] != INACTIVE for r in document["rules"])
+        return f"{head}\nno entries today ({followed} rules followed)."
+    blocks = [rule_block(by_hash[r["hash"]], r, current[r["hash"]], depth) for r in logged]
+    return "\n\n".join([head, *blocks])
+
+
+# --- the day --------------------------------------------------------------------------
+
+
+@dataclass
+class DayResult:
+    document: dict | None  # today's log file, None when no rule is followed yet
+    states: dict[str, State]
+    late: list[date]
+
+
+def status_document(
+    today: date, registry: list[dict], scored: pd.DataFrame, current: dict[str, State]
+) -> dict:
+    rules = []
+    for r in registry:
+        s = current[r["hash"]]
+        rules.append(
+            {
+                "hash": r["hash"],
+                "text": r["text"],
+                "side": r["definition"]["side"],
+                "horizon_days": r["definition"]["horizon"],
+                "registered_on": r["registered_on"],
+                "state": s.state,
+                "state_since": s.since.isoformat() if s.since else None,
+                "closed_trades": s.closed,
+                "days_running": s.days_running,
+                "registered_p_edge": r["posterior"]["p_edge"],
+                "registered_p_hit": r["posterior"]["p_hit"],
+                **{f"post_{k}": v for k, v in s.posterior.items()},
+                "history_events": r["history"]["events"],
+                "history_mean_net": r["history"]["mean_net"],
+                "history_hit_rate": r["history"]["hit_rate"],
+                "history_mean_excess": r["history"]["mean_excess"],
+            }
+        )
+    entries = [
+        {
+            "decision_date": pd.Timestamp(row["decision_date"]).date().isoformat(),
+            "hash": row["hash"],
+            "symbol": row["symbol"],
+            "side": row["side"],
+            "horizon_days": int(row["horizon"]),
+            "p_edge": float(row["p_edge"]),
+            "p_hit": float(row["p_hit"]),
+            "closed": bool(row["closed"]),
+            **{k: (None if pd.isna(row[k]) else float(row[k])) for k in ("net", "mae", "mfe")},
+        }
+        for row in scored.to_dict("records")
+    ]
+    return {"as_of": today.isoformat(), "rules": rules, "entries": entries}
+
+
+def run_day(
+    now: datetime,
+    candidates_dir: Path,
+    features: pd.DataFrame | None,
+    labels: pd.DataFrame,
+    promotions: dict[str, date],
+) -> DayResult:
+    """Log the missed days and today's entries (once), rebuild status.json. `features` is
+    every decision day up to today, or None when today's are not ready."""
+    today = now.astimezone(UTC).date()
+    registry = read_registry(candidates_dir / "registry.jsonl")
+    log_dir = candidates_dir / "log"
+    last, prev = verify(log_dir, registry)
+    start = first_day(registry)
+    if start is None:
+        return DayResult(None, {}, [])
+
+    def current_states(as_of: date) -> tuple[pd.DataFrame, dict[str, State]]:
+        scored = outcomes(logged_entries(read_log(log_dir)), labels)
+        return scored, states(registry, scored, as_of, promotions)
+
+    late: list[date] = []
+    day = start if last is None else last + timedelta(days=1)
+    while day <= today and (day < today or now >= journal.entry_time(day)):
+        _, current = current_states(day)
+        followed = followed_on(registry, day)
+        prev = write_day(log_dir, day, day_rules(followed, None, current), prev, now)
+        late.append(day)
+        day += timedelta(days=1)
+
+    document = None
+    if today >= start:
+        path = journal.path_for(log_dir, today)
+        if not path.exists() and features is not None:
+            _, current = current_states(today)
+            followed = followed_on(registry, today)
+            rules = [Rule.from_definition(r["definition"]) for r in followed]
+            found = todays_entries(features, rules, today)
+            prev = write_day(log_dir, today, day_rules(followed, found, current), prev, now)
+        if path.exists():
+            document = json.loads(path.read_bytes())
+    scored, current = current_states(today)
+    body = json.dumps(status_document(today, registry, scored, current), indent=1) + "\n"
+    candidates_dir.mkdir(parents=True, exist_ok=True)
+    (candidates_dir / "status.json").write_bytes(body.encode())
+    return DayResult(document, current, late)
+
+
+def depth_for(con: Any, day: date, symbols: list[str]) -> dict[str, float]:
+    """The latest min(bid, ask) depth within 1 % at D-2 or before (the archive's lag)."""
+    if not symbols:
+        return {}
+    rows = con.execute(
+        "select contract_symbol, arg_max(least(bid_depth_1pct_usdt, ask_depth_1pct_usdt), "
+        "trade_date)::double from staging.int_um__book_depth_daily "
+        "where trade_date between ? and ? and hours_present >= 20 "
+        "and contract_symbol in (select unnest(?)) group by contract_symbol",
+        [day - timedelta(days=9), day - timedelta(days=2), symbols],
+    ).fetchall()
+    return {symbol: depth for symbol, depth in rows}
+
+
+def daily_section(
+    warehouse: Path, now: datetime, candidates_dir: Path, promotions: Path = PROMOTIONS
+) -> tuple[str | None, bool]:
+    """Today's CANDIDATE section for the morning message, and whether to wait (today's
+    features are not complete while its entries are still to be logged)."""
+    from research import engine
+    from signals import daily
+    from signals.run import UNIVERSE_SIZE
+
+    registry = read_registry(candidates_dir / "registry.jsonl")
+    start = first_day(registry)
+    today = now.astimezone(UTC).date()
+    if start is None or today < start:
+        return None, False
+    with engine.connect(warehouse) as con:
+        features = engine.read_features(con)
+        labels = engine.read_labels(con)
+        pick = features["decision_date"].to_numpy() == np.datetime64(today, "ns")
+        rows = features.loc[pick]
+        try:
+            daily.check_day(rows, today, UNIVERSE_SIZE)
+            ready: pd.DataFrame | None = features
+        except daily.DataNotReady as error:
+            print(f"candidates: {error}")
+            ready = None
+        result = run_day(now, candidates_dir, ready, labels, read_promotions(promotions))
+        if result.document is None:
+            return None, True
+        symbols = sorted({e["symbol"] for r in result.document["rules"] for e in r["entries"]})
+        depth = depth_for(con, today, symbols)
+    return section(today, registry, result.document, result.states, depth), False

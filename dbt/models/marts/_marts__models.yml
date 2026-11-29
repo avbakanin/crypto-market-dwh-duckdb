@@ -412,3 +412,40 @@ models:
     columns:
       - name: version
         data_tests: [unique, not_null]
+
+  - name: mart_hypothesis_funnel
+    description: >
+      The hypothesis engine's funnel, one row per step: the latest run's rules per gate
+      (filter or evidence), then the candidates in their paper record by state.
+      docs/hypothesis_engine.md.
+    columns:
+      - name: step
+        data_tests: [unique, not_null]
+      - name: rules
+        data_tests: [not_null]
+
+  - name: mart_candidate_status
+    description: >
+      Candidate rules with their paper record: state (gates 6-7), closed trades, the realized
+      mean and hit rate next to the posterior and the history.
+    columns:
+      - name: rule_hash
+        data_tests: [unique, not_null]
+
+  - name: fct_candidate_entries
+    description: >
+      Every logged entry of a candidate rule with the rule's text, the quoted probabilities
+      and, once closed, its outcome.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [decision_date, rule_hash, symbol]
+
+  - name: mart_candidate_calibration
+    description: >
+      Closed candidate entries binned by the hit probability quoted on their day, against
+      the realized share of gains with a Wilson 95 % interval; is_off flags a bin whose
+      prediction falls outside it.
+    columns:
+      - name: p_hit_bin
+        data_tests: [unique, not_null]

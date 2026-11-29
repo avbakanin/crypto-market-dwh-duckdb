@@ -45,3 +45,50 @@ models:
           - not_null:
               config:
                 where: "status = 'trade'"
+
+  - name: stg_signals__candidate_rules
+    description: >
+      One row per candidate rule of the hypothesis engine (data/signals/candidates/status.json,
+      rebuilt by the morning run, signals/candidates.py): gate 6/7 state, the posterior after
+      the closed trades, the history the messages quote.
+    columns:
+      - name: rule_hash
+        data_tests: [unique, not_null]
+      - name: state
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [candidate, ready, signal, killed, demoted]
+      - name: post_p_edge
+        data_tests: [not_null]
+
+  - name: stg_signals__candidate_entries
+    description: >
+      One row per logged entry of a candidate rule: the probabilities quoted on its day and,
+      once closed, its net after the engine's event costs, MAE and MFE.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [decision_date, rule_hash, symbol]
+    columns:
+      - name: rule_hash
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_signals__candidate_rules')
+                field: rule_hash
+      - name: net_return
+        data_tests:
+          - not_null:
+              config:
+                where: "is_closed"
+
+  - name: stg_signals__engine_runs
+    description: >
+      One row per run of the hypothesis engine (data/research/engine/<run_id>/manifest.json,
+      research/engine.py): the funnel of the grammar's rules through gates 1-5.
+    columns:
+      - name: run_id
+        data_tests: [unique, not_null]
+      - name: gate5
+        data_tests: [not_null]

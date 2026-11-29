@@ -96,6 +96,10 @@ vars:
   # relative to the repo root (dbt runs from there), and the criteria to drop the paper
   # mark (the same numbers as signals/registry.py).
   signals_log_glob: data/signals/log/*.json
+  # Hypothesis engine (docs/hypothesis_engine.md): the candidates' status the morning
+  # run rebuilds (signals/candidates.py) and the engine's run manifests.
+  candidates_status_glob: data/signals/candidates/status.json
+  engine_manifests_glob: data/research/engine/*/manifest.json
   signal_criteria_min_days: 183
   signal_criteria_min_closed: 100
 

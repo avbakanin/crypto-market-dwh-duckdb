@@ -2,6 +2,10 @@
 
 Run from repo root: python -m signals.screener [--no-telegram] [--nothing-new-exit-code 99]
 
+The morning message: the CANDIDATE section first (rules of the hypothesis engine in their
+paper record, signals/candidates.py: today's entries are logged here, before 01:00 UTC),
+then the market context below.
+
 Once a day, as soon as the features of today (decision date D, data of days <= D-1) are
 built: the members that meet each rule, top ROWS_PER_RULE by its sort column, and a market
 line. The message is saved to data/signals/screener/<D>.txt, which also marks the day as
@@ -24,6 +28,7 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 WAREHOUSE = PROJECT_ROOT / "warehouse" / "crypto_dwh.duckdb"
 OUT_DIR = PROJECT_ROOT / "data" / "signals" / "screener"
+CANDIDATES_DIR = PROJECT_ROOT / "data" / "signals" / "candidates"
 ROWS_PER_RULE = 5
 
 
@@ -133,18 +138,20 @@ def message(day: date, panel: pd.DataFrame) -> str:
     return "\n".join(lines)
 
 
-def utc_today() -> date:
-    return datetime.now(UTC).date()
+def utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
-def main(argv: Sequence[str] | None = None, today: Callable[[], date] = utc_today) -> int:
+def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_now) -> int:
     parser = argparse.ArgumentParser(description="Send today's market context to Telegram.")
     parser.add_argument("--warehouse", type=Path, default=WAREHOUSE)
     parser.add_argument("--out-dir", type=Path, default=OUT_DIR)
+    parser.add_argument("--candidates-dir", type=Path, default=CANDIDATES_DIR)
     parser.add_argument("--no-telegram", action="store_true")
     parser.add_argument("--nothing-new-exit-code", type=int, default=0)
     args = parser.parse_args(argv)
-    day = today()
+    now = clock()
+    day = now.astimezone(UTC).date()
     out = args.out_dir / f"{day}.txt"
     if out.exists():
         print(f"context of {day} is sent already")
@@ -153,7 +160,15 @@ def main(argv: Sequence[str] | None = None, today: Callable[[], date] = utc_toda
     if panel.empty:
         print(f"no features of {day} yet")
         return args.nothing_new_exit_code
+    from signals import candidates
+
+    section, wait = candidates.daily_section(args.warehouse, now, args.candidates_dir)
+    if wait:
+        print(f"candidates of {day} wait for complete features")
+        return args.nothing_new_exit_code
     text = message(day, panel)
+    if section is not None:
+        text = f"{section}\n\n{text}"
     print(text)
     if not args.no_telegram:
         from signals import notify

@@ -50,6 +50,8 @@ def synthetic_panel(seed: int, plant: float = 0.0, symbols: int = 30) -> pd.Data
         panel[f"ns_{h}"] = -gross - cost
         panel[f"mael_{h}"] = np.minimum(panel[f"nl_{h}"], 0) - 0.02
         panel[f"maes_{h}"] = np.minimum(panel[f"ns_{h}"], 0) - 0.02
+        panel[f"mfel_{h}"] = np.maximum(panel[f"nl_{h}"], 0) + 0.02
+        panel[f"mfes_{h}"] = np.maximum(panel[f"ns_{h}"], 0) + 0.02
         panel[f"cost_{h}"] = cost
     return panel
 
@@ -256,16 +258,51 @@ def test_robustness_rejects_a_peak_and_concentration() -> None:
     assert engine.gate2(frame, rule, s) == "concentration"
 
 
-def test_deduplication_keeps_the_first_of_overlapping_rules() -> None:
+def test_deduplication_keeps_one_rule_per_event_set_and_per_situation() -> None:
     panel = engine.prepare(synthetic_panel(6), FEATURES)
     th = grammar.thresholds(panel, FEATURES)
     frame = engine.Frame(panel, th, date(2020, 1, 1), date(2025, 7, 1), HORIZONS)
     a = Rule((Condition("fa", 0.9),), "long", 7)
     same_events = Rule((Condition("fa", 0.9),), "long", 1)
-    narrower = Rule((Condition("fa", 0.8), Condition("fb", 0.8)), "long", 7)
-    other = Rule((Condition("fc", 0.1),), "short", 7)
-    kept = engine.deduplicate(frame, [a, same_events, narrower, other], 0.5)
-    assert kept == [a, narrower, other]
+    # Other coins (fb high among fa high) on almost every day of a: the same days, one bet.
+    same_days = Rule((Condition("fa", 0.8), Condition("fb", 0.8)), "long", 7)
+    # The whole market on one day in ten: few of a's days, a bet of its own.
+    other_days = Rule((Condition("mkt", 0.9),), "long", 7)
+    other_side = Rule((Condition("fc", 0.1),), "short", 7)
+    rules = [a, same_events, same_days, other_days, other_side]
+    assert engine.deduplicate(frame, rules, 0.5, 0.5) == [a, other_days, other_side]
+    # Without the day check, only the identical event set goes.
+    assert engine.deduplicate(frame, rules, 0.5, 1.0) == [a, same_days, other_days, other_side]
+
+
+def test_excess_separates_selection_from_market_timing(planted: engine.Outcome) -> None:
+    panel = engine.prepare(synthetic_panel(1, plant=0.01), FEATURES)
+    th = grammar.thresholds(panel, FEATURES)
+    full = engine.Frame(panel, th, date(2020, 1, 1), date(2025, 7, 1), HORIZONS)
+    picked = engine.summary(full, PLANTED)  # beats the day's other members
+    assert picked["mean_excess"] == pytest.approx(0.009, abs=0.002)
+    timing = engine.summary(full, Rule((Condition("mkt", 0.9),), "long", 7))  # the market
+    assert timing["mean_excess"] == pytest.approx(0.0, abs=1e-12)
+    assert picked["mfe_median"] > 0
+
+
+def test_family_prior_shrinks_a_rule_toward_the_family() -> None:
+    prior = {"mean": 0.01, "sd": 0.01, "hit_alpha": 30.0, "hit_beta": 30.0}
+    # Validation mean 0.05 with standard error 0.01: weight 1/2, halfway to the family.
+    record = {"val_mean": 0.05, "val_ci_low": 0.05 - 0.01959964, "val_ci_high": 0.05 + 0.01959964}
+    post = engine.posterior(record, (0.7, 40), prior)
+    assert post["mean"] == pytest.approx(0.03)
+    assert post["sd"] == pytest.approx(0.01 * np.sqrt(0.5))
+    assert post["p_hit"] == pytest.approx((30 + 28) / (60 + 40))
+    assert post["p_edge"] == pytest.approx(engine.normal_cdf(0.03 / (0.01 * np.sqrt(0.5))))
+
+
+def test_survivors_carry_the_posterior(planted: engine.Outcome) -> None:
+    assert planted.prior is not None and planted.prior["rules"] == planted.funnel["bh_family"]
+    for survivor in planted.survivors:
+        post = survivor["posterior"]
+        assert post["mean"] < survivor["val_mean"]  # shrunk toward the family
+        assert post["p_edge"] > 0.95
 
 
 def test_placebo_permutes_within_contract_month_and_regime() -> None:
