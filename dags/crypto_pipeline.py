@@ -4,6 +4,7 @@ Its shape depends on PIPELINE_MODE (who owns the landing zone, see ingestion/set
 
 follow  check_environment -> load_raw -> source_freshness -> dbt_build -> dq_log -> export_marts
         dq_log -> signals, screener (next to export_marts, in both modes)
+        signals -> hypothesis_engine (once a week)
         The Snowflake original extracts into the landing zone (at :07) and this stack mounts
         it read-only: no extract tasks, and the run comes 30 minutes later, at :37.
 own     check_environment -> extract x6 (in parallel) -> load_raw -> ... (as above), at :07.
@@ -25,6 +26,10 @@ own     check_environment -> extract x6 (in parallel) -> load_raw -> ... (as abo
   decisions to data/signals/log/ and sends them to Telegram as a paper test; later runs
   of the day find it logged (skipped). A day whose entry (01:00 UTC) passes without a
   decision is logged as missed by the next run.
+* The hypothesis engine (research/engine.py, docs/hypothesis_engine.md): the first run of
+  each week (from Sunday 00:07 UTC) puts new grammar rules through gates 1-5 and re-runs
+  gates 3-5 over all; later runs of the week are skipped. After signals, which must not
+  wait for it nor share the memory with it; it runs when signals was skipped too.
 * One writer of the DuckDB file: the tasks run one after another and one run at a time.
 * Alerts (dags/alerting, messages start with "[duckdb]"): a Telegram message when a task
   fails for good (with the failed dbt checks and where their rows are, or the last output
@@ -164,8 +169,17 @@ with DAG(
         execution_timeout=timedelta(minutes=10),
     )
 
+    # Weekly (the engine keeps the week of its last run); not retried: next run tries again.
+    hypothesis_engine = project_task(
+        "hypothesis_engine",
+        f"python -m research.engine --once-a-week --nothing-new-exit-code {SKIPPED}",
+        skip_on_exit_code=SKIPPED,
+        trigger_rule=TriggerRule.NONE_FAILED,
+    )
+
     if extracts:
         check_environment >> extracts >> load_raw
     else:
         check_environment >> load_raw
     load_raw >> source_freshness >> dbt_build >> dq_log >> [export_marts, signals, screener]
+    signals >> hypothesis_engine

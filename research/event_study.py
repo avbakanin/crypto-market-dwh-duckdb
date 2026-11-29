@@ -58,12 +58,12 @@ def read_panel(warehouse: Path) -> pd.DataFrame:
 
 
 def attach_labels(panel: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFrame:
+    """Labels (decision_date, symbol, horizon_days, values...) as <value>_<h> columns."""
     wide = labels.copy()
     wide["decision_date"] = pd.to_datetime(wide["decision_date"])
+    values = [c for c in wide.columns if c not in ("decision_date", "symbol", "horizon_days")]
     wide = wide.pivot_table(
-        index=["decision_date", "symbol"],
-        columns="horizon_days",
-        values=["nl", "ns", "mael", "maes"],
+        index=["decision_date", "symbol"], columns="horizon_days", values=values
     )
     wide.columns = [f"{name}_{h}" for name, h in wide.columns]
     return panel.merge(wide.reset_index(), on=["decision_date", "symbol"], how="left")

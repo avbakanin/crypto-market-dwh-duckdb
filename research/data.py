@@ -9,6 +9,7 @@ reaches it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 from typing import cast
@@ -93,13 +94,19 @@ def build_panel(
     return panel.sort_values(["decision_date", "symbol"]).reset_index(drop=True)
 
 
-def drop_holdout(panel: pd.DataFrame, start: date = HOLDOUT_START) -> pd.DataFrame:
-    """Rows decided before `start`, with every label whose exit reaches `start` blanked."""
+def drop_holdout(
+    panel: pd.DataFrame,
+    start: date = HOLDOUT_START,
+    horizons: Sequence[int] = HORIZONS,
+    names: Sequence[str] = tuple(LABEL_COLUMNS),
+) -> pd.DataFrame:
+    """Rows decided before `start`, with every label whose exit reaches `start` blanked
+    (columns <name>_<h>)."""
     cut = pd.Timestamp(start)
     kept = panel.loc[panel["decision_date"] < cut].copy()
-    for h in HORIZONS:
+    for h in horizons:
         late = kept["decision_date"] + pd.Timedelta(days=h) >= cut
-        for name in LABEL_COLUMNS:
+        for name in names:
             column = f"{name}_{h}"
             if column in kept:
                 kept.loc[late, column] = np.nan

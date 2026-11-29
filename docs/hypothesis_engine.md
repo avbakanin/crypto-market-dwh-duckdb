@@ -20,12 +20,15 @@ number of rules ever tested is counted, and the corrections use it.
   look-ahead), plus side (long / short) and horizon (1 / 3 / 7 / 14 d). Features: past
   returns, realized volatility, OI change, funding z, premium, spot share of volume,
   spot taker flow, book depth and imbalance (D-2 for spot and depth), liquidations once
-  history allows, market regime. A few thousand rules; the count is the grammar's size,
-  not the number of runs.
+  history allows, market regime. Grammar v1: 15,872 rules (below); the count is the
+  grammar's size, not the number of runs.
 - A rule is frozen by its definition's hash; a new grammar version adds rules, it never
   re-scores old ones as new. The hypothesis ledger counts the cumulative grammar.
 - Labels: `fct_um_forward_returns` (net of taker fee, slippage, funding; MAE / MFE).
-  Slippage from book depth where it exists, the sqrt model before.
+  Event cost per side: the larger of the labels' sqrt model and the book, 0.5 x 1 % x
+  $10k / min(bid, ask depth within 1 %) of the entry day (the book is thinner than the
+  model on 1-11 % of days of 2025-26; the model is used alone before 2023). The labels'
+  formula stays (the forward test is scored on it).
 
 ## Gates
 
@@ -85,11 +88,50 @@ after the daily close and reports what history says. No orders.
   from moving averages) enter the grammar as features, tested like any other.
 - Daily bars only: one entry decision a day (01:00 UTC), holds of 1-14 days.
 
+## Implementation of gates 1-5 (2026-11-29)
+
+- `research/grammar.py`, v1: 31 features (`FEATURES`: price, trend, volatility, volume;
+  funding, OI, L/S; premium, spot share and taker flow, book depth and imbalance; BTC trend
+  and breadth). Single conditions below q10 / q20 or above q80 / q90 (124), pairs of two
+  features on the q20 / q80 tails (1,860), x long / short x 1 / 3 / 7 / 14 days = 15,872
+  rules. A threshold is the quantile of every member's value on every decision day before
+  the month began (defined after 60 days of history). The hash of the definition (with
+  the threshold method) is the rule.
+- `research/engine.py`, `python -m research.engine`. Gate parameters (`Settings`, in every
+  manifest): discovery 2020-01 .. 2023-06, validation 2023-07 .. 2025-06, a label whose exit
+  reaches the next period is blanked; gate 1: >= 30 events on >= 15 days, mean > 0, MAE p10
+  above the 3x liquidation distance; gate 2: neighbours on the level grid q05 / q10 / q20 /
+  q30 and q70 / q80 / q90 / q95 keep the mean > 0, no year with >= 10 events below 0, no
+  contract or day > 20 % of the summed net, mean > 0 at twice the costs; gate 3: one-sided
+  p from the block-bootstrap standard error (blocks of max(7, h) days, 5,000 resamples),
+  BH at FDR 5 %; gate 4: 1,000 permutations of the labels within (contract, month, BTC
+  above / below its SMA50), p < 0.05; gate 5: survivors ordered by validation p, Jaccard of
+  (day, contract) event sets > 0.5 drops the later one.
+- Records in `data/research/engine/` (not in git): `results.jsonl`, append-only, the first
+  evaluation of every rule (gates 1-2, validation statistics), never re-scored; the BH
+  family is every rule in it that reached gate 3. Every grammar rule goes to the
+  hypothesis ledger as `rule:<hash>` once. A run writes `<run_id>/rules.parquet` (gates
+  passed), `survivors.json` (with whole-period events, hit rate, median, MAE p10) and
+  `manifest.json` (funnel, settings, week, git).
+- Weekly: DAG task `hypothesis_engine` after `signals` (also when signals skipped), the
+  first run of the week from Sunday 00:07 UTC; later runs exit 99 (skipped). The periods
+  are fixed, so a run evaluates only rules a new grammar version adds and re-runs gates 3-5
+  over the whole family.
+- Tests (`tests/test_engine.py`): a rule planted in synthetic data passes 1-5, noise
+  reaches gate 3 and nothing passes; thresholds do not change when later rows are dropped
+  (mid-month cut); labels exiting into the next period change nothing; ledger and BH
+  family counts. Mutants killed: thresholds over the whole sample or with the current
+  month, labels not blanked at period ends, ledger recording only gate-3 rules, BH over
+  the run's own rules, known rules scored again.
+- First run (2026-11-29, source note 145): 15,872 -> gate 1: 4,372 -> gate 2: 325 -> gate 3:
+  41 -> gate 4: 24 -> gate 5: 16, all long and all conditioned on the market: 10 on a
+  strong BTC trend, 6 on a market dip.
+
 ## Order of work
 
 1. Book depth loaded; features of the new data in `int_um__features_daily` (or a
    sibling), with the D-2 rule and look-ahead tests.
 2. Grammar, gates 1-5, ledger accounting; tests with planted signals (a rule the data
    is built to contain must pass, noise must not) and mutants on look-ahead and on the
-   multiple-testing count.
+   multiple-testing count. Done 2026-11-29 (above).
 3. Registration and the daily gate 6/7 bookkeeping; Telegram; dashboard.

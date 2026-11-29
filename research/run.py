@@ -157,13 +157,10 @@ def shuffle_labels_within_day(panel: pd.DataFrame, seed: int) -> pd.DataFrame:
         for name in data.LABEL_COLUMNS
         if f"{name}_{h}" in panel
     ]
-    rng = np.random.default_rng(seed)
+    days = panel.groupby("decision_date").ngroup().to_numpy()
+    perm = stats.permutation_within(days, np.random.default_rng(seed))
     shuffled = panel.copy()
-    for _, index in panel.groupby("decision_date").groups.items():
-        positions = np.asarray(index)
-        shuffled.loc[positions, label_columns] = panel.loc[
-            rng.permutation(positions), label_columns
-        ].to_numpy()
+    shuffled.loc[:, label_columns] = panel[label_columns].to_numpy()[perm]
     return shuffled
 
 

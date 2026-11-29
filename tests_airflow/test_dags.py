@@ -93,6 +93,7 @@ LOAD_AND_AFTER = {
     "export_marts",
     "signals",
     "screener",
+    "hypothesis_engine",
 }
 
 
@@ -144,6 +145,7 @@ def test_a_follower_has_no_extract_and_loads_after_the_check(follower: DAG) -> N
         "export_marts": {"dq_log"},
         "signals": {"dq_log"},
         "screener": {"dq_log"},
+        "hypothesis_engine": {"signals"},
     }
 
 
@@ -159,11 +161,12 @@ def test_an_owner_extracts_in_parallel_between_the_check_and_the_load(owner: DAG
         "export_marts": {"dq_log"},
         "signals": {"dq_log"},
         "screener": {"dq_log"},
+        "hypothesis_engine": {"signals"},
     }
 
 
 def test_only_nothing_new_skips_the_extracts_and_the_load(pipeline: DAG) -> None:
-    skipping = extracts_of(pipeline) | {"load_raw", "signals", "screener"}
+    skipping = extracts_of(pipeline) | {"load_raw", "signals", "screener", "hypothesis_engine"}
     for task_id, task in pipeline.task_dict.items():
         if task_id in skipping:
             assert task.bash_command.endswith("--nothing-new-exit-code 99"), task_id
@@ -173,9 +176,11 @@ def test_only_nothing_new_skips_the_extracts_and_the_load(pipeline: DAG) -> None
 
 
 def test_the_load_runs_unless_an_extract_failed(pipeline: DAG) -> None:
-    """All extracts skipped still loads: batches of the original or of a past run may wait."""
+    """All extracts skipped still loads: batches of the original or of a past run may wait.
+    The engine runs after signals logged or skipped the day, not after it failed."""
+    none_failed = {"load_raw", "hypothesis_engine"}
     for task_id, task in pipeline.task_dict.items():
-        expected = TriggerRule.NONE_FAILED if task_id == "load_raw" else TriggerRule.ALL_SUCCESS
+        expected = TriggerRule.NONE_FAILED if task_id in none_failed else TriggerRule.ALL_SUCCESS
         assert task.trigger_rule == expected, task_id
 
 
@@ -191,6 +196,7 @@ def test_retries_only_where_a_retry_can_help(pipeline: DAG) -> None:
         "export_marts": 1,
         "signals": 0,
         "screener": 0,
+        "hypothesis_engine": 0,
     }
 
 
@@ -232,6 +238,13 @@ def test_the_screener_sends_context_after_every_check_passed(pipeline: DAG) -> N
     assert screener.bash_command == f"{PROJECT_BIN}{command}"
     assert screener.upstream_task_ids == {"dq_log"}
     assert screener.trigger_rule == TriggerRule.ALL_SUCCESS
+
+
+def test_the_hypothesis_engine_runs_weekly_after_signals(pipeline: DAG) -> None:
+    engine = pipeline.task_dict["hypothesis_engine"]
+    command = "python -m research.engine --once-a-week --nothing-new-exit-code 99"
+    assert engine.bash_command == f"{PROJECT_BIN}{command}"
+    assert engine.upstream_task_ids == {"signals"}
 
 
 def _callbacks(value: object) -> list[object]:
