@@ -6,9 +6,12 @@
     extract fetches. Not tomorrow's: once the archive publishes D-1, the build makes the
     universe of D+1, and its newcomers reach the API extract only on the next run
     (PORTALUSDT, rank 417 -> 99 on 2026-11-29; source note 140). Idle
-    candles of a delisted contract are rows like any other.
+    candles of a delisted contract are rows like any other. A relation already daily passes
+    its hours count as hours_expr (e.g. 'sum(hours_present)').
 #}
-{% macro um_member_day_gaps(relation, symbol_column, time_column, first_day, last_day) %}
+{% macro um_member_day_gaps(
+    relation, symbol_column, time_column, first_day, last_day, hours_expr='count(*)'
+) %}
 
 with universe as (
 
@@ -38,7 +41,7 @@ hours as (
     select
         {{ symbol_column }} as symbol,
         {{ time_column }}::date as day,
-        count(*) as hours_present
+        {{ hours_expr }} as hours_present
     from {{ relation }}
     where {{ time_column }}::date >= {{ first_day }}
     group by all

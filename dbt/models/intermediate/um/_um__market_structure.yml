@@ -154,6 +154,9 @@ unit_tests:
       Three hourly snapshots of a day: medians per band and side; a snapshot of the next
       UTC day stays out. Bids are the negative bands.
     model: int_um__book_depth_daily
+    overrides:
+      macros:
+        is_incremental: false
     given:
       - input: ref('stg_binance__um_archive_book_depth_1h')
         rows:
@@ -169,6 +172,34 @@ unit_tests:
       rows:
         - {contract_symbol: BTCUSDT, trade_date: 2026-01-01, hours_present: 3, bid_depth_1pct_usdt: 200, ask_depth_1pct_usdt: 200, imbalance_1pct: 0}
         - {contract_symbol: BTCUSDT, trade_date: 2026-01-02, hours_present: 1, bid_depth_1pct_usdt: 5, ask_depth_1pct_usdt: 5, imbalance_1pct: 0}
+
+  - name: book_depth_recomputes_only_touched_days
+    description: >
+      Incremental run: batch B2 adds two hours to 2026-01-01, so that day is recomputed
+      from all three hours (B1's too: medians 200 / 200); 2025-12-31, untouched, is not.
+      A mutant that reads only the new batch's rows gets bid 900 / ask 100 medians and fails.
+    model: int_um__book_depth_daily
+    overrides:
+      macros:
+        is_incremental: true
+    given:
+      - input: this
+        rows:
+          - {contract_symbol: BTCUSDT, trade_date: 2025-12-31, _batch_id: B1}
+          - {contract_symbol: BTCUSDT, trade_date: 2026-01-01, _batch_id: B1}
+      - input: ref('stg_binance__um_archive_book_depth_1h')
+        rows:
+          - {contract_symbol: BTCUSDT, snapshot_hour: "2025-12-31 23:00:00+00", percentage: -1.00, notional_usdt: 7, _batch_id: B1}
+          - {contract_symbol: BTCUSDT, snapshot_hour: "2025-12-31 23:00:00+00", percentage: 1.00, notional_usdt: 7, _batch_id: B1}
+          - {contract_symbol: BTCUSDT, snapshot_hour: "2026-01-01 00:00:00+00", percentage: -1.00, notional_usdt: 200, _batch_id: B1}
+          - {contract_symbol: BTCUSDT, snapshot_hour: "2026-01-01 00:00:00+00", percentage: 1.00, notional_usdt: 200, _batch_id: B1}
+          - {contract_symbol: BTCUSDT, snapshot_hour: "2026-01-01 01:00:00+00", percentage: -1.00, notional_usdt: 900, _batch_id: B2}
+          - {contract_symbol: BTCUSDT, snapshot_hour: "2026-01-01 01:00:00+00", percentage: 1.00, notional_usdt: 100, _batch_id: B2}
+          - {contract_symbol: BTCUSDT, snapshot_hour: "2026-01-01 02:00:00+00", percentage: -1.00, notional_usdt: 100, _batch_id: B2}
+          - {contract_symbol: BTCUSDT, snapshot_hour: "2026-01-01 02:00:00+00", percentage: 1.00, notional_usdt: 300, _batch_id: B2}
+    expect:
+      rows:
+        - {contract_symbol: BTCUSDT, trade_date: 2026-01-01, hours_present: 3, bid_depth_1pct_usdt: 200, ask_depth_1pct_usdt: 200, _batch_id: B2}
 
   - name: structure_features_read_what_the_run_has
     description: >
