@@ -49,6 +49,8 @@ x-project-volumes: &project-volumes
   - ./data/marts:/opt/project/data/marts
   # The forward test's signal log and frozen models (signals/): not a cache, never rebuilt.
   - ./data/signals:/opt/project/data/signals
+  # The hypothesis ledger and the engine's records (research/): not a cache, never rebuilt.
+  - ./data/research:/opt/project/data/research
 
 # Airflow settings shared by every Airflow component. There is no shared airflow.cfg: a
 # container without one writes its own with a random JWT secret, API secret key and Fernet
@@ -166,6 +168,7 @@ services:
       - ./warehouse:/opt/project/warehouse
       - ./data/marts:/opt/project/data/marts
       - ./data/signals:/opt/project/data/signals
+      - ./data/research:/opt/project/data/research
     # Tasks report to the execution API on the API server.
     depends_on:
       <<: *airflow-depends-on
