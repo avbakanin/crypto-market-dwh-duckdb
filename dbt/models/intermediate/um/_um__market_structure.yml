@@ -1,6 +1,6 @@
 version: 2
 
-# Market structure per contract (source note 143): inputs of features, none used yet.
+# Market structure per contract (source note 143) and its features per decision day.
 models:
   - name: int_um__premium_index_1h
     description: >
@@ -63,6 +63,36 @@ models:
                 min_value: 1
                 max_value: 24
       - name: imbalance_1pct
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: -1
+                max_value: 1
+
+  - name: int_um__structure_features_daily
+    description: >
+      Market-structure features per (decision_date D, member of D): premium up to D-1,
+      spot share, spot taker flow, book depth and imbalance up to D-2 (what the 00:07 run
+      of D has). A sibling of int_um__features_daily, which the frozen models read.
+      docs/features_and_labels.md.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [decision_date, symbol]
+    columns:
+      - name: spot_share_7d
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 1
+      - name: spot_taker_buy_share_7d
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 1
+      - name: imbalance_1pct_7d
         data_tests:
           - dbt_utils.accepted_range:
               arguments:
@@ -139,3 +169,104 @@ unit_tests:
       rows:
         - {contract_symbol: BTCUSDT, trade_date: 2026-01-01, hours_present: 3, bid_depth_1pct_usdt: 200, ask_depth_1pct_usdt: 200, imbalance_1pct: 0}
         - {contract_symbol: BTCUSDT, trade_date: 2026-01-02, hours_present: 1, bid_depth_1pct_usdt: 5, ask_depth_1pct_usdt: 5, imbalance_1pct: 0}
+
+  - name: structure_features_read_what_the_run_has
+    description: >
+      Decision day 2026-03-11. Premium of D-1 (0.875, the 6 days before 0) is read and its
+      jump on D (4) is not; spot and depth of D-1 jump (9x volume, a one-sided book) and
+      change nothing, D-2 is read. BUSDT's depth on D-2 has 10 hours: NULL, not the day
+      before. A mutant reading D for premium or D-1 for spot or depth fails.
+    model: int_um__structure_features_daily
+    given:
+      - input: ref('int_um__premium_daily')
+        format: sql
+        rows: |
+          select
+              s.symbol,
+              date '2026-01-01' + r.i::integer as trade_date,
+              24::bigint as hours_present,
+              (case when r.i = 68 then 0.875 when r.i = 69 then 4 else 0 end)::double
+                  as premium_mean,
+              0::decimal(38, 8) as premium_close,
+              0::decimal(38, 8) as premium_low,
+              0::decimal(38, 8) as premium_high
+          from (values ('AUSDT'), ('BUSDT')) as s(symbol), range(70) as r(i)
+      - input: ref('int_um__spot_daily')
+        format: sql
+        rows: |
+          select
+              s.symbol as contract_symbol,
+              date '2026-01-01' + r.i::integer as trade_date,
+              s.symbol as spot_symbol,
+              1 as multiplier,
+              1::decimal(38, 8) as spot_close,
+              (case when r.i >= 68 then 9000 else 1000 end)::decimal(38, 8) as spot_quote_volume,
+              (case when r.i >= 68 then 9000 else 500 end)::decimal(38, 8)
+                  as spot_taker_buy_quote_volume,
+              10::bigint as spot_trade_count,
+              0::double as spot_perp_log_gap,
+              true as price_matches
+          from (values ('AUSDT'), ('BUSDT')) as s(symbol), range(70) as r(i)
+      - input: ref('int_um__book_depth_daily')
+        format: sql
+        rows: |
+          select
+              s.symbol as contract_symbol,
+              date '2026-01-01' + r.i::integer as trade_date,
+              (case when s.symbol = 'BUSDT' and r.i = 67 then 10 else 24 end)::bigint
+                  as hours_present,
+              0::double as bid_depth_02pct_usdt,
+              0::double as ask_depth_02pct_usdt,
+              (case when r.i >= 68 then 9000 else 1000 end)::double as bid_depth_1pct_usdt,
+              1000::double as ask_depth_1pct_usdt,
+              0::double as bid_depth_2pct_usdt,
+              0::double as ask_depth_2pct_usdt,
+              (case when r.i >= 68 then 0.8 else 0 end)::double as imbalance_1pct
+          from (values ('AUSDT'), ('BUSDT')) as s(symbol), range(70) as r(i)
+      - input: ref('int_um__daily_bars')
+        format: sql
+        rows: |
+          select
+              s.symbol,
+              date '2026-01-01' + r.i::integer as trade_date,
+              1::decimal(38, 8) as open_price,
+              1::decimal(38, 8) as high_price,
+              1::decimal(38, 8) as low_price,
+              1::decimal(38, 8) as close_price,
+              1000::decimal(38, 8) as quote_volume,
+              500::decimal(38, 8) as taker_buy_quote_volume,
+              100::bigint as trade_count,
+              24::bigint as hours_present,
+              0::double as realized_var,
+              0::decimal(38, 8) as funding_sum,
+              3::bigint as funding_count,
+              0::decimal(38, 8) as oi_usdt_eod,
+              null::timestamptz as oi_snapshot_time,
+              1::double as global_ls,
+              1::double as top_position_ls,
+              1::double as top_account_ls
+          from (values ('AUSDT'), ('BUSDT')) as s(symbol), range(70) as r(i)
+      - input: ref('int_um__universe_daily')
+        rows:
+          - {universe_date: 2026-03-11, symbol: AUSDT, turnover_30d: 1, turnover_rank: 1, is_member: true}
+          - {universe_date: 2026-03-11, symbol: BUSDT, turnover_30d: 1, turnover_rank: 2, is_member: true}
+    expect:
+      rows:
+        - &read
+          decision_date: 2026-03-11
+          symbol: AUSDT
+          premium_1d: 0.875
+          premium_7d: 0.125
+          spot_share_7d: 0.5
+          spot_share_chg_30d: 0
+          spot_taker_buy_share_7d: 0.5
+          depth_1pct_usdt: 2000
+          depth_1pct_to_turnover_7d: 2
+          depth_chg_7d: 0
+          imbalance_1pct_7d: 0
+        - <<: *read
+          symbol: BUSDT
+          depth_1pct_usdt: null
+          depth_1pct_to_turnover_7d: null
+          depth_chg_7d: null
+          imbalance_1pct_7d: null

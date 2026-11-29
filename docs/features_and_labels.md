@@ -76,9 +76,9 @@ with `coverage_minutes` of the day (1440 = complete). The stream sends at most o
 liquidation per contract per second, so the volume is a lower bound. A feature needs months
 of history first; days before 2026-11-28 have none.
 
-## Market structure (from 2026-11-28, not a feature yet)
+## Market structure (from 2026-11-28)
 
-Inputs for the next features (source note 143); none feeds a registered version.
+Inputs (source note 143) and their features; none feeds a registered version yet.
 
 - `int_um__premium_index_1h` / `int_um__premium_daily`: the premium of the contract over
   its index (the unclamped basis behind funding), hourly from the archive since 2020 and
@@ -94,3 +94,23 @@ Inputs for the next features (source note 143); none feeds a registered version.
   or the backtest sees a day the live signal does not).
 - Warn checks: premium archive vs API, premium and book depth member-day coverage, spot
   days more than 10 % off their contract.
+- `int_um__structure_features_daily`, per (decision_date D, member), a sibling of
+  `int_um__features_daily` so the frozen models' inputs stay as they are:
+
+  | Feature | Reads up to | Definition |
+  |---|---|---|
+  | `premium_1d`, `premium_7d` | D-1 | mean daily premium, of D-1 and of the 7 days to D-1 |
+  | `premium_z_30d` | D-1 | premium of D-1 against its 30 days |
+  | `spot_share_7d` | D-2 | spot / (spot + perp) quote volume over 7 days |
+  | `spot_share_chg_30d` | D-2 | `spot_share_7d` minus the same share over 30 days |
+  | `spot_taker_buy_share_7d` | D-2 | spot taker buy / spot quote volume over 7 days |
+  | `depth_1pct_usdt` | D-2 | bid + ask depth within 1 % (daily median) |
+  | `depth_1pct_to_turnover_7d` | D-2 | that depth / mean perp turnover of 7 days |
+  | `depth_chg_7d` | D-2 | depth against 7 days earlier |
+  | `imbalance_1pct_7d` | D-2 | mean 1 % imbalance over 7 days |
+
+  Days count when whole (premium, depth: >= 20 hours; spot: `price_matches`); a window
+  short of valid days is NULL. Coverage: premium ~99 % of member days from 2020, depth
+  ~99 % from 2024 (96 % in 2023), spot 98 % in 2023 falling to 73 % in 2026 (new
+  contracts without a spot pair). The unit test moves D-1 (spot, depth) and D (premium)
+  and expects nothing to change; mutants on each lag and on the hours filter fail it.
