@@ -38,9 +38,9 @@ number of rules ever tested is counted, and the corrections use it.
 | 2 | Robustness | same | filter | neighbouring thresholds keep the sign (a plateau, not a peak); every year of the period non-negative or too few events; no single contract or day > 20 % of the profit; still > 0 at 2x costs |
 | 3 | Validation | 2023-07 .. 2025-06 | evidence | mean net > 0 with a block bootstrap by date (events cluster on days: effective N is days, not events); Benjamini-Hochberg over every rule that reached gate 3, cumulative across grammar versions |
 | 4 | Matched placebo | 2020 .. 2025-06 | evidence | beats random entries of the same contracts, months and market regime (the existing placebo protocol), not just zero |
-| 5 | De-duplication | - | filter | among survivors whose event sets overlap (Jaccard > 0.5) only the best is kept: correlated rules are one bet |
-| 6 | Forward paper | from registration | evidence | sequential: promoted after >= 100 closed trades and >= 183 days with P(mean > 0) >= 0.95; killed early when P(mean > 0) < 0.2 after >= 30 trades |
-| 7 | Live monitoring | rolling | evidence | demoted when the rolling 90-day posterior falls below 0.5 or calibration breaks |
+| 5 | De-duplication | - | filter | among survivors whose event sets overlap (Jaccard > 0.5), or that take the same side on mostly the same days (Jaccard of event days > 0.5), only the best is kept: correlated rules are one bet |
+| 6 | Forward paper | from registration | evidence | sequential: ready after >= 60 trade days (decision days with closed entries) and >= 183 days with P(mean > 0) >= 0.95, a signal only by the owner's confirmation; killed when P(mean > 0) < 0.2 after >= 20 trade days |
+| 7 | Live monitoring | rolling | evidence | demoted when the last 90 days alone (flat prior) give P(mean > 0) < 0.2; calibration on the dashboard |
 
 Data after 2025-06 served as the LightGBM holdout (spent); for engine rules it is
 used only from gate 6 on, as part of the forward record, never for selection.
@@ -123,9 +123,51 @@ after the daily close and reports what history says. No orders.
   family counts. Mutants killed: thresholds over the whole sample or with the current
   month, labels not blanked at period ends, ledger recording only gate-3 rules, BH over
   the run's own rules, known rules scored again.
-- First run (2026-11-29, source note 145): 15,872 -> gate 1: 4,372 -> gate 2: 325 -> gate 3:
+- First run (2026-11-29, source note 145, before the day check of gate 5): 15,872 -> gate 1:
+  4,372 -> gate 2: 325 -> gate 3:
   41 -> gate 4: 24 -> gate 5: 16, all long and all conditioned on the market: 10 on a
   strong BTC trend, 6 on a market dip.
+
+## Candidates: gates 6-7, the message, the dashboard (2026-11-29)
+
+- Gate 5 also merges rules on the same side whose event days overlap by Jaccard > 0.5: the
+  first run's 16 survivors were other coins on the days of the same market move. With it:
+  6 survivors (run `20261129T102104Z`), all long, every one conditioned on the market.
+  None picks coins: the mean net beyond the day's average member is -0.5 .. +0.7 % against
+  +4 .. +12 % in all (source note 146).
+- Probability: empirical Bayes over the gate-3 family (325 rules, selected on discovery,
+  so their validation numbers are unbiased): normal prior for the mean net (mean 2.7 %,
+  sd 2.2 %), beta for the hit rate; a survivor's validation evidence on it is its
+  posterior (the winner's curse shrinkage; the discovery-on-validation regression is not
+  used: validation alone is unbiased). The funnel prior (share of survivors passing gate
+  6) waits for 10 finished rules.
+- `signals/candidates.py`, files in `data/signals/candidates/` (backed up with
+  `data/signals`): `registry.jsonl` (the engine registers new survivors, append-only;
+  entries from the next decision day), `log/<D>.json` (chained like the forward test's
+  log, written before 01:00 UTC with the clock read again before writing; missed days
+  logged as missed; per rule the members meeting it and the probabilities quoted that
+  day), `status.json` (rebuilt each morning: state, posterior, entries with outcomes).
+  Promotion to SIGNAL: a line `hash,promoted_on` in `config/candidate_promotions.csv`.
+- Gates 6-7 count trade days, not entries: a market-wide rule enters most members on one
+  day, and those entries are one bet. The forward record moves the mean from 10 trade days
+  on (block bootstrap by day, standard error floored at 0.2 %). Gate 7 reads the 90-day
+  window without the registration prior: on that prior 90 days at -3 % a trade still read
+  P = 0.67. Killed and demoted are final.
+- The morning message (task `screener`): the CANDIDATE section, then the market context.
+  Per rule: conditions, side, horizon, state; P(edge > 0), expected hit rate and net (the
+  posterior); history (cases, median, mean, excess over the day's average member, marked
+  "market timing" when it is below a fifth of the mean); stop beyond MAE p10 with the
+  leverage that survives it, target at the MFE median; forward trade days; the members
+  (three most traded for a market-timing rule, else six) with book depth within 1 % and
+  the size that keeps slippage at 10 bps.
+- dbt: `stg_signals__candidate_rules`, `stg_signals__candidate_entries` (status.json),
+  `stg_signals__engine_runs` (manifests); marts `mart_hypothesis_funnel`,
+  `mart_candidate_status`, `fct_candidate_entries`, `mart_candidate_calibration` (quoted
+  p_hit in bins of 0.1 against the realized share of gains, Wilson 95 %); exported; the
+  dashboard tab "Candidates". status.json is rebuilt after the build, so the tab lags a run.
+- Tests (`tests/test_candidates.py`) and mutants killed: a log written after the entry,
+  the chain not checked, a kill that is not final, entries counted instead of trade days,
+  gate 7 on the registration prior, gate 5 without the day check, a missed day skipped.
 
 ## Order of work
 
@@ -134,4 +176,5 @@ after the daily close and reports what history says. No orders.
 2. Grammar, gates 1-5, ledger accounting; tests with planted signals (a rule the data
    is built to contain must pass, noise must not) and mutants on look-ahead and on the
    multiple-testing count. Done 2026-11-29 (above).
-3. Registration and the daily gate 6/7 bookkeeping; Telegram; dashboard.
+3. Registration and the daily gate 6/7 bookkeeping; Telegram; dashboard. Done 2026-11-29
+   (above).

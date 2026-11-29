@@ -177,6 +177,10 @@ def test_exported_files_are_the_ones_the_readers_expect() -> None:
         "dq_data_coverage",
         "fct_signal_log",
         "mart_signal_performance",
+        "mart_hypothesis_funnel",
+        "mart_candidate_status",
+        "fct_candidate_entries",
+        "mart_candidate_calibration",
     ]
     assert {export.relation.split(".")[0] for export in EXPORTS} == {"marts", "dq"}
     assert all(export.relation.endswith("." + export.name) for export in EXPORTS)

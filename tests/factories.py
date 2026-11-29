@@ -348,6 +348,69 @@ MART_SCHEMAS: dict[str, pa.Schema] = {
             ("criteria_met", pa.bool_()),
         ]
     ),
+    "mart_hypothesis_funnel": pa.schema(
+        [
+            ("step", pa.int32()),
+            ("stage", pa.string()),
+            ("kind", pa.string()),
+            ("rules", pa.int64()),
+            ("engine_run_id", pa.string()),
+        ]
+    ),
+    "mart_candidate_status": pa.schema(
+        [
+            ("rule_hash", pa.string()),
+            ("rule_text", pa.string()),
+            ("side", pa.string()),
+            ("horizon_days", pa.int32()),
+            ("registered_on", pa.date32()),
+            ("state", pa.string()),
+            ("state_since", pa.date32()),
+            ("closed_trades", pa.int32()),
+            ("closed_trade_days", pa.int32()),
+            ("days_running", pa.int32()),
+            ("entries_logged", pa.int64()),
+        ]
+        + [
+            (c, pa.float64())
+            for c in (
+                "registered_p_edge",
+                "post_p_edge",
+                "post_p_hit",
+                "post_mean_net",
+                "history_mean_net",
+                "history_hit_rate",
+                "history_mean_excess",
+                "realized_mean_net",
+                "realized_hit_rate",
+            )
+        ]  # fmt: skip
+        + [("history_events", pa.int32())]
+    ),
+    "fct_candidate_entries": pa.schema(
+        [
+            ("decision_date", pa.date32()),
+            ("rule_hash", pa.string()),
+            ("rule_text", pa.string()),
+            ("symbol", pa.string()),
+            ("side", pa.string()),
+            ("horizon_days", pa.int32()),
+            ("is_closed", pa.bool_()),
+            ("is_hit", pa.bool_()),
+        ]
+        + [(c, pa.float64()) for c in ("p_edge", "p_hit", "net_return", "mae", "mfe")]
+    ),
+    "mart_candidate_calibration": pa.schema(
+        [
+            ("p_hit_bin", pa.float64()),
+            ("closed_entries", pa.int64()),
+            ("predicted_hit_rate", pa.float64()),
+            ("realized_hit_rate", pa.float64()),
+            ("ci_low", pa.float64()),
+            ("ci_high", pa.float64()),
+            ("is_off", pa.bool_()),
+        ]
+    ),
 }
 
 

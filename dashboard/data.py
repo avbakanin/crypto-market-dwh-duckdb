@@ -143,7 +143,66 @@ OPTIONAL_COLUMNS: dict[str, frozenset[str]] = {
             "criteria_met",
         }
     ),  # fmt: skip
+    # The hypothesis engine and its candidates, exported since 2026-11-29.
+    "mart_hypothesis_funnel": frozenset({"step", "stage", "kind", "rules", "engine_run_id"}),
+    "mart_candidate_status": frozenset(
+        {
+            "rule_hash",
+            "rule_text",
+            "side",
+            "horizon_days",
+            "registered_on",
+            "state",
+            "state_since",
+            "closed_trades",
+            "closed_trade_days",
+            "days_running",
+            "registered_p_edge",
+            "post_p_edge",
+            "post_p_hit",
+            "post_mean_net",
+            "history_events",
+            "history_mean_net",
+            "history_hit_rate",
+            "history_mean_excess",
+            "entries_logged",
+            "realized_mean_net",
+            "realized_hit_rate",
+        }
+    ),  # fmt: skip
+    "fct_candidate_entries": frozenset(
+        {
+            "decision_date",
+            "rule_hash",
+            "rule_text",
+            "symbol",
+            "side",
+            "horizon_days",
+            "p_edge",
+            "p_hit",
+            "is_closed",
+            "net_return",
+            "is_hit",
+            "mae",
+            "mfe",
+        }
+    ),  # fmt: skip
+    "mart_candidate_calibration": frozenset(
+        {
+            "p_hit_bin",
+            "closed_entries",
+            "predicted_hit_rate",
+            "realized_hit_rate",
+            "ci_low",
+            "ci_high",
+            "is_off",
+        }
+    ),  # fmt: skip
 }
+FUNNEL = "mart_hypothesis_funnel"
+CANDIDATE_STATUS = "mart_candidate_status"
+CANDIDATE_ENTRIES = "fct_candidate_entries"
+CALIBRATION = "mart_candidate_calibration"
 SIGNAL_LOG = "fct_signal_log"
 SIGNAL_PERFORMANCE = "mart_signal_performance"
 COVERAGE = "dq_data_coverage"
@@ -736,5 +795,62 @@ def signal_log(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> pd.DataFra
                net_return::DOUBLE AS net_return, mae::DOUBLE AS mae,
                excess_return::DOUBLE AS excess_return
         FROM {SIGNAL_LOG} ORDER BY decision_date DESC, version
+        """,
+    )
+
+
+# --- hypothesis engine -------------------------------------------------------------------
+
+
+def hypothesis_funnel(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> pd.DataFrame | None:
+    """Rules per gate of the latest engine run, then the candidates by state."""
+    if FUNNEL not in snapshot.tables:
+        return None
+    return frame(con, f"SELECT step, stage, kind, rules FROM {FUNNEL} ORDER BY step")
+
+
+def candidate_status(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> pd.DataFrame | None:
+    """Candidate rules with their paper record."""
+    if CANDIDATE_STATUS not in snapshot.tables:
+        return None
+    return frame(
+        con,
+        f"""
+        SELECT rule_text, state, state_since, registered_on, days_running, entries_logged,
+               closed_trades, closed_trade_days, post_p_edge, post_p_hit, post_mean_net,
+               realized_mean_net,
+               realized_hit_rate, history_events, history_mean_net, history_hit_rate,
+               history_mean_excess
+        FROM {CANDIDATE_STATUS} ORDER BY registered_on, rule_text
+        """,
+    )
+
+
+def candidate_entries(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> pd.DataFrame | None:
+    """Logged entries of the candidates, newest first."""
+    if CANDIDATE_ENTRIES not in snapshot.tables:
+        return None
+    return frame(
+        con,
+        f"""
+        SELECT decision_date, rule_text, symbol, side, horizon_days, p_edge, p_hit, is_closed,
+               net_return, mae, mfe
+        FROM {CANDIDATE_ENTRIES} ORDER BY decision_date DESC, rule_text, symbol
+        """,
+    )
+
+
+def candidate_calibration(
+    con: duckdb.DuckDBPyConnection, snapshot: Snapshot
+) -> pd.DataFrame | None:
+    """Quoted hit probability against the realized share of gains, per bin."""
+    if CALIBRATION not in snapshot.tables:
+        return None
+    return frame(
+        con,
+        f"""
+        SELECT p_hit_bin, closed_entries, predicted_hit_rate, realized_hit_rate, ci_low,
+               ci_high, is_off
+        FROM {CALIBRATION} ORDER BY p_hit_bin
         """,
     )

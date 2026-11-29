@@ -579,6 +579,71 @@ def signals_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     )
 
 
+# --- hypothesis engine -------------------------------------------------------------------
+
+
+def candidates_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
+    st.caption(
+        "Hypothesis engine (docs/hypothesis_engine.md): simple rules through gates 1-5 on the "
+        "history, weekly; survivors are followed as CANDIDATES in a paper record (entries "
+        "logged before 01:00 UTC, chained). Gate 6 needs 100 closed trades, 183 days and "
+        "P(edge > 0) >= 0.95; a rule becomes a signal only by the owner's confirmation."
+    )
+    funnel = data.hypothesis_funnel(con, snapshot)
+    status = data.candidate_status(con, snapshot)
+    if funnel is None or status is None:
+        st.info("This export has no hypothesis-engine tables yet.")
+        return
+    st.subheader("Funnel")
+    st.dataframe(funnel, hide_index=True)
+    st.subheader("Candidates")
+    percent = st.column_config.NumberColumn(format="percent")
+    st.dataframe(
+        status,
+        hide_index=True,
+        column_config={
+            c: percent
+            for c in (
+                "post_p_edge",
+                "post_p_hit",
+                "post_mean_net",
+                "realized_mean_net",
+                "realized_hit_rate",
+                "history_mean_net",
+                "history_hit_rate",
+                "history_mean_excess",
+            )
+        },  # fmt: skip
+    )
+    calibration = data.candidate_calibration(con, snapshot)
+    st.subheader("Calibration of the quoted hit probability")
+    if calibration is None or calibration.empty:
+        st.info("No closed entry yet: the first outcomes come a horizon after the first entry.")
+    else:
+        st.dataframe(
+            calibration,
+            hide_index=True,
+            column_config={
+                c: percent
+                for c in (
+                    "p_hit_bin",
+                    "predicted_hit_rate",
+                    "realized_hit_rate",
+                    "ci_low",
+                    "ci_high",
+                )
+            },
+        )
+    entries = data.candidate_entries(con, snapshot)
+    if entries is not None and not entries.empty:
+        st.subheader("Entries")
+        st.dataframe(
+            entries,
+            hide_index=True,
+            column_config={c: percent for c in ("p_edge", "p_hit", "net_return", "mae", "mfe")},
+        )
+
+
 def main() -> None:
     st.set_page_config(page_title="Crypto market pumps", page_icon="📈", layout="wide")
     try:
@@ -599,8 +664,8 @@ def main() -> None:
         st.stop()
     try:
         header(con, snapshot)
-        pumps, profile, quality, signals = st.tabs(
-            ["Pumps", "Profile ±24 h", "Data quality", "Signals (paper test)"]
+        pumps, profile, quality, signals, engine = st.tabs(
+            ["Pumps", "Profile ±24 h", "Data quality", "Signals (paper test)", "Candidates"]
         )
         with pumps:
             pumps_tab(con)
@@ -610,6 +675,8 @@ def main() -> None:
             dq_tab(con, snapshot)
         with signals:
             signals_tab(con, snapshot)
+        with engine:
+            candidates_tab(con, snapshot)
     finally:
         con.close()
 

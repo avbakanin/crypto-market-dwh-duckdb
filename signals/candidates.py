@@ -13,9 +13,11 @@ data/signals/candidates/ (not a cache, backed up with data/signals):
   dashboard reads it through dbt.
 
 Gate 6 (evidence, forward): the posterior P(mean net > 0) is the registration posterior
-updated by the closed trades (normal, block-bootstrap standard error by day). A rule is
-ready for promotion after >= 100 closed trades and >= 183 days with P >= 0.95; it is killed
-when P < 0.2 at any point after >= 30 closed trades. A ready rule becomes a SIGNAL only
+updated by the closed trades (normal, block-bootstrap standard error by day, from 10 trade
+days on). The unit of evidence is a trade day (a decision day with closed entries): a
+market-wide rule enters most members at once, and its entries of a day are one bet. A rule
+is ready for promotion after >= 60 trade days and >= 183 days with P >= 0.95; it is killed
+when P < 0.2 at any point after >= 20 trade days. A ready rule becomes a SIGNAL only
 by the owner's line in config/candidate_promotions.csv. Gate 7: a signal is demoted when
 its last 90 days of trades alone (flat prior) give P(mean net > 0) < 0.2: on the
 registration prior a decay would hide for months (90 days at -3 % a trade still read 0.67).
@@ -28,7 +30,7 @@ from __future__ import annotations
 import csv
 import json
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -51,10 +53,12 @@ ENTRIES, NO_ENTRIES, MISSED, INACTIVE = "entries", "no_entries", "missed", "inac
 CANDIDATE, READY, SIGNAL, KILLED, DEMOTED = "candidate", "ready", "signal", "killed", "demoted"
 ACTIVE = (CANDIDATE, READY, SIGNAL)
 
-PROMOTE_MIN_TRADES = 100
+PROMOTE_MIN_TRADE_DAYS = 60
+MIN_UPDATE_DAYS = 10  # trade days before the forward record moves the mean
+SE_FLOOR = 0.002  # a degenerate bootstrap (identical days) neither freezes nor overstates
 PROMOTE_MIN_DAYS = 183  # as the forward test (signals/registry.py)
 PROMOTE_P = 0.95
-KILL_MIN_TRADES = 30
+KILL_MIN_TRADE_DAYS = 20
 KILL_P = 0.20
 DEMOTE_WINDOW_DAYS = 90
 DEMOTE_P = 0.20  # of the 90-day window alone (flat prior), as the kill line
@@ -62,10 +66,15 @@ SAMPLES = 2_000
 SLIPPAGE_LIMIT_BPS = 10  # the size quoted per entry keeps the book's slippage below this
 DEPTH_SLIPPAGE_BPS = 50  # research.engine.DEPTH_SLIPPAGE_BPS: half the 1 % band
 ENTRIES_SHOWN = 6
+MARKET_SHOWN = 3
 MAX_LEVERAGE = 20
 EPOCH = date(1970, 1, 1)
 # No prior: the window's evidence alone (a sd this wide leaves the forward estimate as is).
 FLAT = {"mean": 0.0, "sd": 1e6, "hit_alpha": 1.0, "hit_beta": 1.0}
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 class CandidateError(RuntimeError):
@@ -233,18 +242,17 @@ def update(prior: dict, closed: pd.DataFrame, horizon: int) -> dict:
     net = closed["net"].to_numpy(dtype=float)
     days = day_numbers(closed)
     n_days = int(np.unique(days).size)
-    if n_days >= 2:
+    if n_days >= MIN_UPDATE_DAYS:
         offset = days - days.min()
         span = int(offset.max()) + 1
         sums = np.bincount(offset, weights=net, minlength=span)
         counts = np.bincount(offset, minlength=span).astype(float)
         index = stats.bootstrap_index(span, max(7, horizon), SAMPLES, SEED)
         forward, boot = stats.block_bootstrap_sums(sums, counts, index)
-        se = float(np.std(boot, ddof=1))
-        if se > 0:
-            precision = 1 / sd**2 + 1 / se**2
-            mean = (mean / sd**2 + forward / se**2) / precision
-            sd = math.sqrt(1 / precision)
+        se = max(float(np.std(boot, ddof=1)), SE_FLOOR)
+        precision = 1 / sd**2 + 1 / se**2
+        mean = (mean / sd**2 + forward / se**2) / precision
+        sd = math.sqrt(1 / precision)
     if len(net):
         weight = n_days / len(net)
         hits = float((net > 0).sum())
@@ -265,7 +273,8 @@ class State:
     state: str
     since: date | None
     posterior: dict
-    closed: int
+    closed: int  # closed entries
+    trade_days: int  # distinct decision days among them: the unit of evidence
     days_running: int
 
 
@@ -279,24 +288,29 @@ def rule_state(
     closed = closed.sort_values("decision_date", kind="stable").reset_index(drop=True)
     days = day_numbers(closed)
     days_running = (today - registered).days
-    for day in np.unique(days):
+    unique_days = np.unique(days)
+    for k, day in enumerate(unique_days, start=1):
         seen = closed.iloc[: int(np.searchsorted(days, day, side="right"))]
         on = EPOCH + timedelta(days=int(day))
-        if len(seen) >= KILL_MIN_TRADES and update(prior, seen, horizon)["p_edge"] < KILL_P:
-            return State(KILLED, on, update(prior, seen, horizon), len(seen), days_running)
+        if k >= KILL_MIN_TRADE_DAYS and update(prior, seen, horizon)["p_edge"] < KILL_P:
+            post = update(prior, seen, horizon)
+            return State(KILLED, on, post, len(seen), k, days_running)
         if promoted_on is not None and on >= promoted_on:
             first = int(np.searchsorted(days, day - DEMOTE_WINDOW_DAYS, side="right"))
             if update(FLAT, seen.iloc[first:], horizon)["p_edge"] < DEMOTE_P:
-                return State(DEMOTED, on, update(prior, seen, horizon), len(seen), days_running)
+                post = update(prior, seen, horizon)
+                return State(DEMOTED, on, post, len(seen), k, days_running)
     post = update(prior, closed, horizon)
+    trade_days = len(unique_days)
     if promoted_on is not None:
-        return State(SIGNAL, promoted_on, post, len(closed), days_running)
+        return State(SIGNAL, promoted_on, post, len(closed), trade_days, days_running)
     ready = (
-        len(closed) >= PROMOTE_MIN_TRADES
+        trade_days >= PROMOTE_MIN_TRADE_DAYS
         and days_running >= PROMOTE_MIN_DAYS
         and post["p_edge"] >= PROMOTE_P
     )
-    return State(READY if ready else CANDIDATE, None, post, len(closed), days_running)
+    state = READY if ready else CANDIDATE
+    return State(state, None, post, len(closed), trade_days, days_running)
 
 
 def states(
@@ -379,43 +393,55 @@ def leverage(mae_p10: float) -> int:
     return max(1, min(MAX_LEVERAGE, math.floor(1 / (abs(mae_p10) + MAINTENANCE_MARGIN))))
 
 
+def money(value: float) -> str:
+    return f"${value / 1e6:.1f}M" if value >= 1e6 else f"${value / 1e3:.0f}k"
+
+
+def probability(p: float) -> str:
+    return ">0.99" if p > 0.99 else f"{p:.2f}"
+
+
 def entry_line(entry: dict, depth: dict[str, float]) -> str:
     side_depth = depth.get(entry["symbol"])
     if side_depth is None or pd.isna(side_depth):
         book = "no book depth"
     else:
         size = side_depth * SLIPPAGE_LIMIT_BPS / DEPTH_SLIPPAGE_BPS
-        book = (
-            f"depth ±1 % ${side_depth / 1e6:.1f}M, "
-            f"<= ${size / 1e3:,.0f}k at {SLIPPAGE_LIMIT_BPS} bps"
-        )
+        book = f"depth ±1 % {money(side_depth)}, <= {money(size)} at {SLIPPAGE_LIMIT_BPS} bps"
     return f"{entry['symbol']} (#{entry['turnover_rank']}, {book})"
+
+
+def is_market_timing(history: dict) -> bool:
+    """The rule earns about what the day's average member earns: its bet is the market."""
+    return history["mean_excess"] < 0.2 * history["mean_net"]
 
 
 def rule_block(registration: dict, logged: dict, state: State, depth: dict[str, float]) -> str:
     history, post = registration["history"], state.posterior
-    timing = (
-        " - market timing: no better than the day's average member"
-        if history["mean_excess"] < 0.2 * history["mean_net"]
-        else ""
-    )
     side = registration["definition"]["side"].upper()
     entries = logged["entries"]
-    shown = ", ".join(entry_line(e, depth) for e in entries[:ENTRIES_SHOWN])
-    more = f" +{len(entries) - ENTRIES_SHOWN} more" if len(entries) > ENTRIES_SHOWN else ""
+    if is_market_timing(history):
+        shown = ", ".join(entry_line(e, depth) for e in entries[:MARKET_SHOWN])
+        members = f"{len(entries)} members: a market bet; the most traded"
+        coins = f"  {members} - {shown}"
+        excess = f"≈ market timing (vs the day's average member {pct(history['mean_excess'])})"
+    else:
+        shown = ", ".join(entry_line(e, depth) for e in entries[:ENTRIES_SHOWN])
+        more = f" +{len(entries) - ENTRIES_SHOWN} more" if len(entries) > ENTRIES_SHOWN else ""
+        coins = f"  {shown}{more}"
+        excess = f"vs the day's average member {pct(history['mean_excess'])}"
     return "\n".join(
         [
             f"{registration['text'].split(' -> ')[0]} -> {side} "
             f"{registration['definition']['horizon']}d · {state.state.upper()}",
-            f"  P(edge>0) {post['p_edge']:.2f}, hit ~{post['p_hit']:.0%}, expected net "
+            f"  P(edge>0) {probability(post['p_edge'])}, hit ~{post['p_hit']:.0%}, expected net "
             f"{pct(post['mean'])} · history {history['events']:,} cases: median "
-            f"{pct(history['median_net'])}, mean {pct(history['mean_net'])}, vs the day's "
-            f"average member {pct(history['mean_excess'])}{timing}",
+            f"{pct(history['median_net'])}, mean {pct(history['mean_net'])}; {excess}",
             f"  stop beyond MAE p10 {pct(history['mae_p10'], '.0%')} (survives <= "
             f"{leverage(history['mae_p10'])}x) · target MFE median "
-            f"{pct(history['mfe_median'], '+.0%')}"
-            f" · forward {state.closed} closed since {registration['registered_on']}",
-            f"  {shown}{more}",
+            f"{pct(history['mfe_median'], '+.0%')} · forward {state.trade_days} trade days "
+            f"closed since {registration['registered_on']}",
+            coins,
         ]
     )
 
@@ -468,6 +494,7 @@ def status_document(
                 "state": s.state,
                 "state_since": s.since.isoformat() if s.since else None,
                 "closed_trades": s.closed,
+                "closed_trade_days": s.trade_days,
                 "days_running": s.days_running,
                 "registered_p_edge": r["posterior"]["p_edge"],
                 "registered_p_hit": r["posterior"]["p_hit"],
@@ -501,9 +528,12 @@ def run_day(
     features: pd.DataFrame | None,
     labels: pd.DataFrame,
     promotions: dict[str, date],
+    clock: Callable[[], datetime] | None = None,
 ) -> DayResult:
     """Log the missed days and today's entries (once), rebuild status.json. `features` is
-    every decision day up to today, or None when today's are not ready."""
+    every decision day up to today, or None when today's are not ready. `clock` is read
+    again before today's file is written: entries found after the entry time are not
+    logged (the next run logs the day as missed)."""
     today = now.astimezone(UTC).date()
     registry = read_registry(candidates_dir / "registry.jsonl")
     log_dir = candidates_dir / "log"
@@ -533,7 +563,12 @@ def run_day(
             followed = followed_on(registry, today)
             rules = [Rule.from_definition(r["definition"]) for r in followed]
             found = todays_entries(features, rules, today)
-            prev = write_day(log_dir, today, day_rules(followed, found, current), prev, now)
+            written = clock() if clock else now
+            if written < journal.entry_time(today):
+                rules_of_day = day_rules(followed, found, current)
+                prev = write_day(log_dir, today, rules_of_day, prev, written)
+            else:
+                print(f"candidates: {today} decided after its entry; the next run logs it missed")
         if path.exists():
             document = json.loads(path.read_bytes())
     scored, current = current_states(today)
@@ -582,7 +617,7 @@ def daily_section(
         except daily.DataNotReady as error:
             print(f"candidates: {error}")
             ready = None
-        result = run_day(now, candidates_dir, ready, labels, read_promotions(promotions))
+        result = run_day(now, candidates_dir, ready, labels, read_promotions(promotions), utc_now)
         if result.document is None:
             return None, True
         symbols = sorted({e["symbol"] for r in result.document["rules"] for e in r["entries"]})

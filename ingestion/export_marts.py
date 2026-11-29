@@ -76,6 +76,13 @@ EXPORTS = (
     # The forward test (signals/): decisions with outcomes, results per version.
     MartExport("fct_signal_log", "marts.fct_signal_log", "decision_date, version"),
     MartExport("mart_signal_performance", "marts.mart_signal_performance", "version"),
+    # The hypothesis engine (research/engine.py) and its candidates (signals/candidates.py).
+    MartExport("mart_hypothesis_funnel", "marts.mart_hypothesis_funnel", "step"),
+    MartExport("mart_candidate_status", "marts.mart_candidate_status", "rule_hash"),
+    MartExport(
+        "fct_candidate_entries", "marts.fct_candidate_entries", "decision_date, rule_hash, symbol"
+    ),
+    MartExport("mart_candidate_calibration", "marts.mart_candidate_calibration", "p_hit_bin"),
 )
 
 INTEGER_TYPES = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})

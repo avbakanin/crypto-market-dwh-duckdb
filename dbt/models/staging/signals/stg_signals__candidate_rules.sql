@@ -29,6 +29,7 @@ select
     r ->> 'state' as state,
     (r ->> 'state_since')::date as state_since,
     (r ->> 'closed_trades')::integer as closed_trades,
+    (r ->> 'closed_trade_days')::integer as closed_trade_days,
     (r ->> 'days_running')::integer as days_running,
     (r ->> 'registered_p_edge')::double as registered_p_edge,
     (r ->> 'registered_p_hit')::double as registered_p_hit,

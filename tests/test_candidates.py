@@ -121,6 +121,17 @@ def test_incomplete_features_before_the_entry_wait(tmp_path: Path) -> None:
     assert not (directory / "log").exists()
 
 
+def test_entries_found_after_the_entry_time_are_not_logged(tmp_path: Path) -> None:
+    directory = registered(tmp_path)
+    day = date(2026, 11, 30)
+    slow = candidates.run_day(  # started at 00:59, done after 01:00
+        at(day, 0, 59), directory, features(day), no_labels(), {}, clock=lambda: at(day, 1, 0)
+    )
+    assert slow.document is None and not (directory / "log").exists()
+    after = candidates.run_day(at(day, 3), directory, features(day), no_labels(), {})
+    assert after.document is not None and after.document["rules"][0]["status"] == "missed"
+
+
 def test_a_changed_log_file_stops_the_record(tmp_path: Path) -> None:
     directory = registered(tmp_path)
     for day in (date(2026, 11, 30), date(2026, 12, 1)):
@@ -192,14 +203,14 @@ def test_gate_6_kills_a_losing_rule_and_the_kill_is_final() -> None:
     losing = closed_trades([-0.05] * 30 + [0.2] * 60, date(2026, 12, 1))
     state = candidates.rule_state(registration(), losing, date(2027, 6, 1), None)
     assert state.state == candidates.KILLED
-    assert state.since == date(2026, 12, 30)  # the 30th trade; later gains do not revive it
+    assert state.since == date(2026, 12, 20)  # the 20th trade day; later gains do not revive it
 
 
 def test_gate_6_needs_trades_days_and_probability_before_promotion() -> None:
     rng = np.random.default_rng(1)
     winning = closed_trades(list(0.03 + rng.normal(0, 0.02, 120)), date(2026, 12, 1))
     early = candidates.rule_state(registration(), winning, date(2027, 3, 31), None)
-    assert early.state == candidates.CANDIDATE and early.closed == 120  # 122 days
+    assert early.state == candidates.CANDIDATE and early.trade_days == 120  # 122 days
     ready = candidates.rule_state(registration(), winning, date(2027, 6, 1), None)
     assert ready.state == candidates.READY and ready.posterior["p_edge"] >= 0.95
     signal = candidates.rule_state(registration(), winning, date(2027, 6, 1), date(2027, 6, 1))
@@ -220,6 +231,9 @@ def test_gate_7_demotes_a_signal_whose_last_90_days_lose() -> None:
 def test_forward_trades_move_the_posterior() -> None:
     gains = candidates.update(PRIOR, closed_trades([0.05] * 40, date(2026, 12, 1)), 7)
     assert gains["mean"] > PRIOR["mean"] and gains["p_hit"] > PRIOR["p_hit"]
+    # A market-wide day of 100 entries is one trade day: no move of the mean yet.
+    one_day = candidates.update(PRIOR, closed_trades([-0.05] * 100, date(2026, 12, 1), 100), 7)
+    assert one_day["mean"] == PRIOR["mean"]
     nothing = candidates.update(PRIOR, closed_trades([], date(2026, 12, 1)), 7)
     assert nothing["mean"] == PRIOR["mean"] and nothing["p_hit"] == pytest.approx(0.55)
 
@@ -232,14 +246,21 @@ def test_section_quotes_history_tools_and_size(tmp_path: Path) -> None:
              "horizon_days": 7, "p_edge": 0.99, "p_hit": 0.6, "state": "candidate"}
         ]
     }  # fmt: skip
-    state = candidates.State(candidates.CANDIDATE, None, PRIOR, 0, 1)
+    state = candidates.State(candidates.CANDIDATE, None, PRIOR, 0, 0, 1)
     text = candidates.section(
         date(2026, 11, 30), [registration()], document, {RULE.hash: state}, {"S1USDT": 2.0e6}
     )
     assert "CANDIDATE" in text and "fa > q90 -> LONG 7d" in text
     assert "S1USDT (#1, depth ±1 % $2.0M, <= $400k at 10 bps)" in text
-    assert "S2USDT (#2, no book depth)" in text and "+2 more" in text
-    assert "market timing" in text and "survives <= 6x" in text and "+10%" in text
+    assert "S2USDT (#2, no book depth)" in text and "S4USDT" not in text
+    assert "8 members: a market bet" in text and "market timing" in text
+    assert "survives <= 6x" in text and "+10%" in text and "P(edge>0) >0.99" in text
+    # A rule that picks coins lists six of them.
+    picker = {**registration(), "history": {**HISTORY, "mean_excess": 0.03}}
+    text = candidates.section(
+        date(2026, 11, 30), [picker], document, {RULE.hash: state}, {"S1USDT": 2.0e6}
+    )
+    assert "S6USDT" in text and "+2 more" in text and "market timing" not in text
     assert "2026-11-30 01:00 UTC" in text
 
 

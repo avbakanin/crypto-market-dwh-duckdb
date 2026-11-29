@@ -160,8 +160,10 @@ with DAG(
         execution_timeout=timedelta(minutes=15),
     )
 
-    # Market context (signals/screener.py), once a day when today's features exist; not
-    # signals, so it does not wait for them. Nothing new (sent already) skips.
+    # The morning message (signals/screener.py), once a day when today's features exist: the
+    # engine's candidates (their entries logged here before 01:00 UTC, signals/candidates.py)
+    # and the market context. Not the forward test's signals, so it does not wait for them.
+    # Nothing new (sent already, or the candidates wait for complete features) skips.
     screener = project_task(
         "screener",
         f"python -m signals.screener --nothing-new-exit-code {SKIPPED}",

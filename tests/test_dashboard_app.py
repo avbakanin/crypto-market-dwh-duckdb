@@ -39,7 +39,7 @@ def test_page_shows_the_export_and_every_tab(
     assert "Data as of **2026-11-24 08:00 UTC**" in text
     assert EXPORT_ID in text
     assert not app.warning  # fresh export
-    labels = ["Pumps", "Profile ±24 h", "Data quality", "Signals (paper test)"]
+    labels = ["Pumps", "Profile ±24 h", "Data quality", "Signals (paper test)", "Candidates"]
     assert [t.label for t in app.tabs] == labels
     assert app.metric[0].label == "Events" and app.metric[0].value == "4"
     assert "Checks that need a look" in [s.value for s in app.subheader]
@@ -120,6 +120,45 @@ def test_signals_tab_shows_results_and_decisions(
     log = next(f for f in frames if "outcome_status" in f)
     assert performance["version"].tolist() == ["fwd_lgbm_hedged_h14"]
     assert log["reason"].tolist() == ["", "max_open"]
+
+
+def test_candidates_tab_shows_the_funnel_candidates_and_calibration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = make_mart_rows()
+    rows["mart_hypothesis_funnel"] = [
+        {"step": 1, "stage": "grammar", "kind": "-", "rules": 15872, "engine_run_id": "r"},
+        {"step": 6, "stage": "gate 5 one per bet", "kind": "filter", "rules": 6,
+         "engine_run_id": "r"},
+    ]  # fmt: skip
+    rows["mart_candidate_status"] = [
+        {"rule_hash": "h1", "rule_text": "breadth_above_sma20 < q10 -> long 7d",
+         "state": "candidate", "registered_on": date(2026, 11, 29), "post_p_edge": 0.997},
+    ]  # fmt: skip
+    rows["fct_candidate_entries"] = [
+        {"decision_date": date(2026, 11, 30), "rule_hash": "h1", "symbol": "C1USDT",
+         "rule_text": "breadth_above_sma20 < q10 -> long 7d", "side": "long",
+         "horizon_days": 7, "p_hit": 0.58, "is_closed": False},
+    ]  # fmt: skip
+    rows["mart_candidate_calibration"] = []
+    write_mart_export(tmp_path, exported_at=datetime.now(UTC), rows=rows)
+    app = run_app(tmp_path, monkeypatch)
+    assert not app.exception
+    frames = [d.value for d in app.dataframe]
+    funnel = next(f for f in frames if "stage" in f)
+    assert funnel["rules"].tolist() == [15872, 6]
+    status = next(f for f in frames if "state" in f)
+    assert status["rule_text"].tolist() == ["breadth_above_sma20 < q10 -> long 7d"]
+    assert any("symbol" in f and "C1USDT" in f["symbol"].tolist() for f in frames)
+    assert any("No closed entry yet" in i.value for i in app.info)
+
+
+def test_candidates_tab_of_an_export_before_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_mart_export(tmp_path, exported_at=datetime.now(UTC))
+    app = run_app(tmp_path, monkeypatch)
+    assert "This export has no hypothesis-engine tables yet." in [i.value for i in app.info]
 
 
 def test_signals_tab_of_an_export_before_the_forward_test(
