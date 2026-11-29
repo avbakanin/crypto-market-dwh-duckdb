@@ -236,6 +236,52 @@ unit_tests:
         - {rule: volume_2x, signal_date: 2025-01-02, signal_hours: 1, followed_by_pump: 1}
         - {rule: volume_3x_rising_below_threshold, signal_date: 2025-01-02, signal_hours: 1, followed_by_pump: 1}
 
+  - name: forward_returns_recompute_only_recent_decisions
+    description: >
+      Incremental run, 1-day labels: the table's last decision is 2026-01-20, so decisions
+      from 2026-01-13 (20 - 1 - 6) are recomputed and 2026-01-05 is left as it is. A mutant
+      without the window labels both days and fails.
+    model: fct_um_forward_returns
+    overrides:
+      macros:
+        is_incremental: true
+      vars:
+        label_horizons: [1]
+        leverage_levels: [5, 10]
+    given:
+      - input: this
+        rows:
+          - {decision_date: 2026-01-20, symbol: AUSDT, horizon_days: 1}
+      - input: ref('int_um__klines_1h')
+        format: sql
+        rows: |
+          select
+              'AUSDT' as symbol,
+              timestamptz '2026-01-01 00:00:00+00' + to_hours(r.i::integer) as open_time,
+              timestamptz '2026-01-01 00:59:59.999+00' + to_hours(r.i::integer) as close_time,
+              100::decimal(38, 8) as open_price,
+              100::decimal(38, 8) as high_price,
+              100::decimal(38, 8) as low_price,
+              100::decimal(38, 8) as close_price,
+              1::decimal(38, 8) as base_volume,
+              100::decimal(38, 8) as quote_volume,
+              10::bigint as trade_count,
+              0::decimal(38, 8) as taker_buy_base_volume,
+              0::decimal(38, 8) as taker_buy_quote_volume,
+              epoch_ms(timestamptz '2026-01-01 00:00:00+00') + r.i * 3600000 as open_time_ms,
+              'archive' as source
+          from range(720) as r(i)
+      - input: ref('int_um__features_daily')
+        rows:
+          - {decision_date: 2026-01-05, symbol: AUSDT, rv_30d: 0, avg_turnover_30d: 1000000000}
+          - {decision_date: 2026-01-15, symbol: AUSDT, rv_30d: 0, avg_turnover_30d: 1000000000}
+      - input: ref('int_um__funding_rate')
+        rows:
+          - {contract_symbol: AUSDT, funding_hour: "2026-01-15 08:00:00+00", funding_rate: 0.0001}
+    expect:
+      rows:
+        - {decision_date: 2026-01-15, symbol: AUSDT, horizon_days: 1, funding_return: 0.0001}
+
   - name: forward_returns_after_costs_funding_and_delisting
     description: >
       1-day labels of 2026-01-01, entry at 01:00. AUSDT: entry 100, exit candle 2026-01-02
@@ -248,6 +294,8 @@ unit_tests:
       flip the funding sign or read candles past the target fail.
     model: fct_um_forward_returns
     overrides:
+      macros:
+        is_incremental: false
       vars:
         label_horizons: [1]
         leverage_levels: [5, 10]

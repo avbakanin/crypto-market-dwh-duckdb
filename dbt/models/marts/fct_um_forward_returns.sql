@@ -15,10 +15,25 @@
 --   target, per side; survives_<x>x: the MAE stays above -(1/x - maintenance margin).
 -- A horizon is labelled once the archive has every hourly candle to a day past its target,
 -- so a contract the API tail no longer fetches is not taken for delisted.
--- One pass over the held candles with an aggregate per horizon (memory: 1 GiB).
+-- One pass over the held candles with an aggregate per horizon.
+-- Incremental: a run recomputes the decision days from the table's last one minus the
+-- longest horizon and 6 days (whose labels may still appear) and leaves older ones: a
+-- labelled decision reads only archive candles up to a day past its exit, which do not
+-- change. The full rebuild over every hourly candle ran out of the pipeline's 2 GiB of
+-- DuckDB memory at night (2026-11-29, 00:07 and 15:07 UTC). After restating archive
+-- history (extract_archive --refetch-month): dbt build --full-refresh --select this model.
+{{ config(
+    materialized='incremental',
+    unique_key='decision_date',
+    incremental_strategy='delete+insert',
+    on_schema_change='fail'
+) }}
 
 {% set horizons = var('label_horizons') %}
 {% set max_horizon = horizons | max %}
+{% if is_incremental() %}
+{% set since = '(select max(decision_date) - ' ~ (max_horizon + 6) ~ ' from ' ~ this ~ ')' %}
+{% endif %}
 
 with hours as not materialized (
 
@@ -33,6 +48,9 @@ with hours as not materialized (
         trade_count,
         source
     from {{ ref('int_um__klines_1h') }}
+    {% if is_incremental() %}
+    where open_time >= {{ since }}::timestamptz
+    {% endif %}
 
 ),
 
@@ -58,6 +76,9 @@ entries as (
         and hours.open_time
             = features.decision_date::timestamptz + to_hours({{ var('entry_delay_hours') }})
     where hours.trade_count > 0
+    {% if is_incremental() %}
+        and features.decision_date >= {{ since }}
+    {% endif %}
 
 ),
 
