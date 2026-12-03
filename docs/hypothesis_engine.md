@@ -294,6 +294,16 @@ Fixed in advance:
   reason `regime_days`); older rules are not affected (never re-scored);
 - everything else as before: periods, gates 2-5, BH at 5 % over every rule of every
   version that reached gate 3 (a larger family raises the bar for all rules).
+- First run (2026-12-03 12:31 UTC, `20261203T123156Z`, source note 149): 2,176 new rules ->
+  gate 1: 465 (4 more stopped by `regime_days`) -> gate 2: 23, all long on lagging alts
+  (`alts_beat_btc_60d < q20` with a falling coin) -> none past BH (best val p 0.18). Shorts:
+  86 pass gate 1, none gate 2 (neighbours 67, concentration 12, year 7). Inside the
+  lagging-alts regime the core's hedged short averages -0.37 % per 7 days in discovery:
+  lagging alts revert against BTC, they do not keep bleeding; validation's +0.44 % is the
+  period, not this regime. Family 561 (was 538): gate 3 55, placebo 28, Jaccard 8; the
+  candidate `close_to_sma20 < q20 and btc_ret_30d > q80 -> long 7d` drops to BH q 0.051
+  (val p 0.0053) and is no longer a survivor; registration is append-only, so its paper
+  record continues and gate 6 decides. Ledger 31,536.
 
 ## Order of work
 

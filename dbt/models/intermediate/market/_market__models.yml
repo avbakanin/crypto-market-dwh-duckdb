@@ -14,9 +14,11 @@ models:
       - name: dvol_btc
         data_tests:
           # Warn: a missing DVOL day after its launch is a gap in the source or the extract.
+          # The universe already holds tomorrow's decision day, whose D-1 candle (today's)
+          # is still open: only decision days up to today are checked.
           - not_null:
               config:
-                where: "decision_date >= '2021-04-01'"
+                where: "decision_date >= '2021-04-01' and decision_date <= current_date"
                 severity: warn
                 store_failures_as: table
                 alias: dq_regime_dvol_missing
