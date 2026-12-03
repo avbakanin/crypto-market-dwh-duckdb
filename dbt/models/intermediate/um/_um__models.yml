@@ -163,6 +163,9 @@ unit_tests:
   - name: stitched_klines_prefer_the_archive
     description: The archive's hour wins; the API fills only the hours after it.
     model: int_um__klines_1h
+    overrides:
+      macros:
+        is_incremental: false
     given:
       - input: ref('stg_binance__um_archive_klines_1h')
         rows:
@@ -262,3 +265,62 @@ unit_tests:
       rows:
         - {contract_symbol: BTCUSDT, liquidation_date: 2026-11-28, long_liquidated_usdt: 150, short_liquidated_usdt: 7, long_liquidations: 2, short_liquidations: 1, coverage_minutes: 105}
         - {contract_symbol: ETHUSDT, liquidation_date: 2026-11-29, long_liquidated_usdt: 0, short_liquidated_usdt: 3, long_liquidations: 0, short_liquidations: 1, coverage_minutes: 0}
+
+  - name: stitched_klines_incremental_replace_api_with_the_archive
+    description: >
+      Incremental run. A new archive batch (R2: the daily file or --refetch-month) brings
+      BTC hour 0, which the table has from the API: the archive row comes back and replaces
+      it (delete+insert on the key). A new API batch (A2) brings BTC hour 2 and ETH hour 0;
+      the archive has ETH hour 0 from an old batch, so only BTC hour 2 is new. Rows of old
+      batches (ETH's archive hour, BTC hour 1) are not read again. A mutant that checks
+      the API against the new archive batches only brings ETH's API hour back and fails.
+    model: int_um__klines_1h
+    overrides:
+      macros:
+        is_incremental: true
+    given:
+      - input: this
+        rows:
+          - {symbol: BTCUSDT, open_time_ms: 0, close_price: 2, source: api, _batch_id: A1}
+          - {symbol: BTCUSDT, open_time_ms: 3600000, close_price: 3, source: api, _batch_id: A1}
+          - {symbol: ETHUSDT, open_time_ms: 0, close_price: 9, source: archive, _batch_id: R1}
+      - input: ref('stg_binance__um_archive_klines_1h')
+        rows:
+          - {symbol: BTCUSDT, open_time_ms: 0, close_price: 1, _batch_id: R2}
+          - {symbol: ETHUSDT, open_time_ms: 0, close_price: 9, _batch_id: R1}
+      - input: ref('stg_binance__um_api_klines_1h')
+        rows:
+          - {symbol: BTCUSDT, open_time_ms: 0, close_price: 2, _batch_id: A1}
+          - {symbol: BTCUSDT, open_time_ms: 3600000, close_price: 3, _batch_id: A1}
+          - {symbol: BTCUSDT, open_time_ms: 7200000, close_price: 5, _batch_id: A2}
+          - {symbol: ETHUSDT, open_time_ms: 0, close_price: 8, _batch_id: A2}
+    expect:
+      rows:
+        - {symbol: BTCUSDT, open_time_ms: 0, close_price: 1, source: archive, _batch_id: R2}
+        - {symbol: BTCUSDT, open_time_ms: 7200000, close_price: 5, source: api, _batch_id: A2}
+
+  - name: stitched_metrics_incremental_reads_new_batches_of_each_source
+    description: >
+      Incremental run with the batch floor kept per source: the table's newest archive
+      batch (20261203T180825Z) is newer than the API batch that arrives (20261203T180757Z,
+      the same run's, loaded after a build). A mutant with one floor over both sources
+      skips the API hour and fails; the archive's old hour is not read again.
+    model: int_um__metrics_1h
+    overrides:
+      macros:
+        is_incremental: true
+    given:
+      - input: this
+        rows:
+          - {contract_symbol: BTCUSDT, snapshot_time_ms: 0, source: archive, _batch_id: 20261203T180825Z}
+          - {contract_symbol: BTCUSDT, snapshot_time_ms: 3600000, source: api, _batch_id: 20261203T150757Z}
+      - input: ref('stg_binance__um_archive_metrics_1h')
+        rows:
+          - {contract_symbol: BTCUSDT, snapshot_time_ms: 0, open_interest: 1, _batch_id: 20261203T180825Z}
+      - input: ref('stg_binance__um_api_metrics_1h')
+        rows:
+          - {contract_symbol: BTCUSDT, snapshot_time_ms: 3600000, open_interest: 2, _batch_id: 20261203T150757Z}
+          - {contract_symbol: BTCUSDT, snapshot_time_ms: 7200000, open_interest: 3, _batch_id: 20261203T180757Z}
+    expect:
+      rows:
+        - {contract_symbol: BTCUSDT, snapshot_time_ms: 7200000, open_interest: 3, snapshot_lag_minutes: 0, source: api, _batch_id: 20261203T180757Z}

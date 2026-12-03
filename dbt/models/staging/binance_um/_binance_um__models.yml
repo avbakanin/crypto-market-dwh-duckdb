@@ -199,3 +199,26 @@ unit_tests:
       rows:
         - {contract_symbol: BTCUSDT, trade_time_ms: 1000, order_side: SELL, liquidated_side: long, notional_usdt: 201}
         - {contract_symbol: ETHUSDT, trade_time_ms: 2000, order_side: BUY, liquidated_side: short, notional_usdt: 5}
+
+  - name: api_metrics_take_the_newest_batch_of_their_series
+    description: >
+      A row's _batch_id is the newest batch among its four series: B2 brings only the
+      global ratio of hour 0, which the incremental int_um__metrics_1h must read again. A
+      mutant that keeps the open interest's batch misses it and fails.
+    model: stg_binance__um_api_metrics_1h
+    given:
+      - input: source('binance', 'binance_um_api_open_interest_1h')
+        rows:
+          - {symbol: BTCUSDT, _batch_id: B1, _file_row_number: 1, payload: '{"timestamp":0,"sumOpenInterest":"1","sumOpenInterestValue":"2"}'}
+      - input: source('binance', 'binance_um_api_top_account_ratio_1h')
+        rows:
+          - {symbol: BTCUSDT, _batch_id: B1, _file_row_number: 1, payload: '{"timestamp":0,"longShortRatio":"1.5"}'}
+      - input: source('binance', 'binance_um_api_top_position_ratio_1h')
+        rows:
+          - {symbol: BTCUSDT, _batch_id: B1, _file_row_number: 1, payload: '{"timestamp":0,"longShortRatio":"1.2"}'}
+      - input: source('binance', 'binance_um_api_global_account_ratio_1h')
+        rows:
+          - {symbol: BTCUSDT, _batch_id: B2, _file_row_number: 1, payload: '{"timestamp":0,"longShortRatio":"0.9"}'}
+    expect:
+      rows:
+        - {contract_symbol: BTCUSDT, snapshot_time_ms: 0, open_interest: 1, global_account_ratio: 0.9, _batch_id: B2}

@@ -103,6 +103,9 @@ unit_tests:
   - name: premium_takes_the_archive_then_the_api
     description: The archive's hour wins; the API fills the hours after.
     model: int_um__premium_index_1h
+    overrides:
+      macros:
+        is_incremental: false
     given:
       - input: ref('stg_binance__um_archive_premium_index_1h')
         rows:
@@ -301,3 +304,29 @@ unit_tests:
           depth_1pct_to_turnover_7d: null
           depth_chg_7d: null
           imbalance_1pct_7d: null
+
+  - name: premium_daily_recomputes_touched_days_from_all_hours
+    description: >
+      Incremental run: a new API batch (A2) brings hour 2 of 2026-01-02 and an archive batch
+      (R2) replaced hour 0 of the same day, so the day is recomputed from all its sampled
+      hours (3, mean 2); 2026-01-01, untouched, is not. A mutant that aggregates only the
+      new batches' hours gets 2 hours and fails.
+    model: int_um__premium_daily
+    overrides:
+      macros:
+        is_incremental: true
+    given:
+      - input: this
+        rows:
+          - {symbol: BTCUSDT, trade_date: 2026-01-01, _archive_batch_id: R1, _api_batch_id: null}
+          - {symbol: BTCUSDT, trade_date: 2026-01-02, _archive_batch_id: null, _api_batch_id: A1}
+      - input: ref('int_um__premium_index_1h')
+        rows:
+          - {symbol: BTCUSDT, open_time: "2026-01-01 23:00:00+00", close_premium: 7, low_premium: 7, high_premium: 7, sample_count: 12, source: archive, _batch_id: R1}
+          - {symbol: BTCUSDT, open_time: "2026-01-02 00:00:00+00", close_premium: 1, low_premium: 1, high_premium: 1, sample_count: 12, source: archive, _batch_id: R2}
+          - {symbol: BTCUSDT, open_time: "2026-01-02 01:00:00+00", close_premium: 2, low_premium: 2, high_premium: 2, sample_count: 12, source: api, _batch_id: A1}
+          - {symbol: BTCUSDT, open_time: "2026-01-02 02:00:00+00", close_premium: 3, low_premium: 3, high_premium: 3, sample_count: 12, source: api, _batch_id: A2}
+          - {symbol: BTCUSDT, open_time: "2026-01-02 03:00:00+00", close_premium: 9, low_premium: 9, high_premium: 9, sample_count: 0, source: api, _batch_id: A2}
+    expect:
+      rows:
+        - {symbol: BTCUSDT, trade_date: 2026-01-02, hours_present: 3, premium_mean: 2, premium_close: 3, premium_low: 1, premium_high: 3, _archive_batch_id: R2, _api_batch_id: A2}

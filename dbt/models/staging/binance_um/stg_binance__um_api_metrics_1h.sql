@@ -1,6 +1,7 @@
 -- USD-M hourly open interest and long/short ratios of the universe from the API: four
 -- series, one row per (contract, hour), the latest batch of each. The API's ratios come
 -- from shares rounded to 4 decimals (note 130): they differ from the archive's by ~1e-3.
+-- _batch_id: the newest batch among the row's series (a later batch may add a series).
 
 {% set ratio_series = {
     'top_account_ratio': 'binance_um_api_top_account_ratio_1h',
@@ -14,7 +15,8 @@ with open_interest as (
         symbol as contract_symbol,
         (payload->>'timestamp')::bigint as snapshot_time_ms,
         (payload->>'sumOpenInterest')::decimal(38, 8) as open_interest,
-        (payload->>'sumOpenInterestValue')::decimal(38, 8) as open_interest_usdt
+        (payload->>'sumOpenInterestValue')::decimal(38, 8) as open_interest_usdt,
+        _batch_id
     from {{ source('binance', 'binance_um_api_open_interest_1h') }}
     qualify row_number() over (
         partition by symbol, (payload->>'timestamp')::bigint
@@ -29,7 +31,8 @@ with open_interest as (
     select
         symbol as contract_symbol,
         (payload->>'timestamp')::bigint as snapshot_time_ms,
-        (payload->>'longShortRatio')::decimal(38, 8) as {{ name }}
+        (payload->>'longShortRatio')::decimal(38, 8) as {{ name }},
+        _batch_id
     from {{ source('binance', table) }}
     qualify row_number() over (
         partition by symbol, (payload->>'timestamp')::bigint
@@ -57,7 +60,11 @@ select
     {% for name in ratio_series %}
     {{ name }}.{{ name }},
     {% endfor %}
-    keys.snapshot_time_ms
+    keys.snapshot_time_ms,
+    greatest(
+        open_interest._batch_id,
+        {% for name in ratio_series %}{{ name }}._batch_id{% if not loop.last %}, {% endif %}{% endfor %}
+    ) as _batch_id
 from keys
 left join open_interest using (contract_symbol, snapshot_time_ms)
 {% for name in ratio_series %}
