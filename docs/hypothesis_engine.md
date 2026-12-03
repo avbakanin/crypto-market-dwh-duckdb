@@ -261,6 +261,40 @@ earns in a rising market.
 - Not in v2: vol targeting (a sizing rule, not an entry; the message's size from depth
   stays), Deribit skew (no free history), dollar index (FRED publishes it weekly).
 
+## Grammar v3: shorts inside the alts-vs-BTC regime (pre-registered 2026-12-03)
+
+Written and committed before v3's first run. The problem: a short of alts against BTC loses
+in the 2021 alt season (discovery) and earns in 2023-2025 (validation), so gate 1 rejects
+it over the whole discovery period. Options weighed by their multiple-testing price:
+- rolling discovery (walk-forward selection): a short would qualify only once its window
+  leaves 2021, so its out-of-sample record is mostly the validation period already seen; it
+  re-tests ~14,600-29,000 rules under a new protocol (more for each window length tried)
+  and bets on one regime persisting: rejected as a gate (a monitor at most);
+- periods re-split by regime (interleaved blocks): re-scores everything on seen data, and
+  adjacent blocks share their regime, so validation stops being another period: rejected;
+- only a shadow log of near misses: free in BH but slow, and it adds to gate 6's
+  multiplicity: not chosen;
+- chosen: the regime as a rule condition, the protocol unchanged. Discovery contains
+  2022 - 2023-06, when alts lagged BTC, so a regime-conditioned short is judged in both
+  periods without its losing regime.
+
+Fixed in advance:
+- the feature `alts_beat_btc_60d` (research.engine.grammar_features): per decision day,
+  the share of core members (turnover rank <= 50, >= 180 days of history), BTCUSDT
+  excluded, whose `ret_60d` (to D-1) beats BTCUSDT's; null with fewer than 20 such members
+  or without BTC's return. 60 days: an existing column of `int_um__features_daily`, a
+  regime-length window, distinct from the coin-level 7 / 30-day relative returns;
+- the rules, symmetric (not only "lagging alts -> short", which would be chosen after
+  seeing validation): the regime alone on q10 / q20 / q80 / q90, and the regime x each of
+  the 26 v1 contract features and the 7 factors on the q20 / q80 tails, on all four sides,
+  horizons 1 / 3 / 7 / 14, within the core: (4 + 33 x 4) x 4 x 4 = 2,176 rules, each in the
+  ledger; cumulative grammar 31,488;
+- gate 1 also needs >= 60 decision days of the regime leg in discovery and in validation
+  (counted from features only; `regime_days_disc` / `regime_days_val` in the record,
+  reason `regime_days`); older rules are not affected (never re-scored);
+- everything else as before: periods, gates 2-5, BH at 5 % over every rule of every
+  version that reached gate 3 (a larger family raises the bar for all rules).
+
 ## Order of work
 
 1. Book depth loaded; features of the new data in `int_um__features_daily` (or a

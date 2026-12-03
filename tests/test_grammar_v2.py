@@ -18,7 +18,7 @@ from tests.test_engine import FAST, synthetic_panel
 
 def test_v1_rules_keep_their_hashes_and_v2_adds_only_new_ones() -> None:
     v1, v2 = grammar.rules(), grammar.rules_v2()
-    assert grammar.grammar_rules() == v1 + v2
+    assert grammar.grammar_rules()[: len(v1) + len(v2)] == v1 + v2
     assert v1[0].hash == "8391b4eb144c647b"  # ret_1d < q10 -> long 1d, in results.jsonl
     assert len({r.hash for r in v1 + v2}) == len(v1) + len(v2) == 15_872 + 13_440
 
@@ -126,6 +126,8 @@ def test_grammar_features_rank_the_premium_and_mark_the_core() -> None:
     panel = pd.DataFrame(
         {
             "decision_date": pd.to_datetime(["2026-01-01"] * 3 + ["2026-01-02"]),
+            "symbol": ["AUSDT", "BUSDT", "CUSDT", "AUSDT"],
+            "ret_60d": [0.1, 0.2, 0.3, 0.4],
             "premium_7d": [0.3, 0.1, np.nan, 0.5],
             "turnover_rank": [1, 50, 51, 2],
             "history_days": [400, 180, 900, 179],

@@ -25,6 +25,15 @@ quantile: turnover rank <= 50 and >= 180 days of history):
   that works in a rising market.
 Rules: the new features alone, factor x regime pairs (both on every side), and the new
 regime x the v1 contract features (long and short).
+
+Grammar v3 (2026-12-03, pre-registered in docs/hypothesis_engine.md before its run): one
+market regime of alts against BTC, `alts_beat_btc_60d`, the share of the day's core
+members (BTCUSDT excluded, >= 20 with a value) whose 60-day return beats BTC's. It lets a
+short of alts be judged inside the regime it needs, which both fixed periods contain
+(2022-2023 in discovery, 2023-2025 in validation), instead of across the 2021 alt season.
+Rules, symmetric (both tails, every side): the regime alone and the regime x the v1
+contract features and the factors, all within the core universe. A rule with this regime
+also needs >= 60 decision days of its regime leg in each period (research/engine.py).
 """
 
 from __future__ import annotations
@@ -38,7 +47,7 @@ from itertools import combinations
 import numpy as np
 import pandas as pd
 
-GRAMMAR_VERSION = 2
+GRAMMAR_VERSION = 3
 THRESHOLD_METHOD = "pooled_history_before_month_v1"  # part of every rule's hash
 
 SIDES = ("long", "short")
@@ -88,6 +97,10 @@ REGIME_V2 = (
     "dvol_btc", "dvol_btc_chg_7d", "stablecoins_chg_30d", "vix", "vix_chg_7d",
     "spx_ret_30d", "dgs10_chg_30d", "btc_rv_30d",
 )  # fmt: skip
+# Grammar v3: alts against BTC (research.engine.grammar_features). Rules on it need
+# enough regime days in each period (Settings.min_regime_days).
+REGIME_V3 = ("alts_beat_btc_60d",)
+BREADTH_MIN_MEMBERS = 20  # core members with a 60-day return, BTC excluded
 # Per side: the label columns <name>_<h> of its net, MAE, MFE and round-trip cost
 # (research/engine.py reads them; hedged ones per unit of the coin's notional).
 SIDE_LABELS = {
@@ -215,9 +228,37 @@ def rules_v2(horizons: tuple[int, ...] = HORIZONS) -> list[Rule]:
     ]
 
 
+def condition_sets_v3() -> list[tuple[Condition, ...]]:
+    """Grammar v3's condition sets (every side): the alts-vs-BTC regime alone and paired
+    with each v1 contract feature and factor; each set ends with the core filter."""
+    out = [(Condition(r, q), CORE_FILTER) for r in REGIME_V3 for q in SINGLE_LEVELS]
+    out += [
+        (Condition(r, qa), Condition(b, qb), CORE_FILTER)
+        for r in REGIME_V3
+        for b in CONTRACT_V1 + FACTORS
+        for qa in PAIR_LEVELS
+        for qb in PAIR_LEVELS
+    ]
+    return out
+
+
+def rules_v3(horizons: tuple[int, ...] = HORIZONS) -> list[Rule]:
+    return [
+        Rule(conditions, side, h)
+        for conditions in condition_sets_v3()
+        for side in ALL_SIDES
+        for h in horizons
+    ]
+
+
+def regime_legs(conditions: tuple[Condition, ...]) -> tuple[Condition, ...]:
+    """The legs whose regime must recur in both periods (grammar v3's regime)."""
+    return tuple(c for c in conditions if c.feature in REGIME_V3)
+
+
 def grammar_rules() -> list[Rule]:
-    """The cumulative grammar: every rule of v1 and v2."""
-    return rules() + rules_v2()
+    """The cumulative grammar: every rule of v1, v2 and v3."""
+    return rules() + rules_v2() + rules_v3()
 
 
 def neighbours(conditions: tuple[Condition, ...]) -> list[tuple[Condition, ...]]:

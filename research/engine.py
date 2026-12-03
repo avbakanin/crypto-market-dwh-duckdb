@@ -77,6 +77,7 @@ class Settings:
     placebo_alpha: float = 0.05
     max_jaccard: float = 0.5
     max_day_jaccard: float = 0.5  # of the event days of two rules on the same side
+    min_regime_days: int = 60  # grammar v3: decision days of the regime leg, in each period
     seed: int = SEED
 
 
@@ -111,7 +112,8 @@ def read_features(con, since: date | None = None) -> pd.DataFrame:
 
 def grammar_features(panel: pd.DataFrame) -> pd.DataFrame:
     """Grammar v2's derived columns: the day's centred rank of the 7-day premium (the other
-    ranks come from research.data) and the core filter (1.0 / 0.0)."""
+    ranks come from research.data) and the core filter (1.0 / 0.0); grammar v3's
+    alts-vs-BTC regime."""
     panel = panel.copy()
     premium = pd.Series(pd.to_numeric(panel["premium_7d"], errors="coerce"), index=panel.index)
     panel["rank_premium_7d"] = premium.groupby(panel["decision_date"]).rank(pct=True) - 0.5
@@ -119,7 +121,25 @@ def grammar_features(panel: pd.DataFrame) -> pd.DataFrame:
     history = np.asarray(pd.to_numeric(panel["history_days"], errors="coerce"), dtype=float)
     core = (rank <= grammar.CORE_MAX_RANK) & (history >= grammar.CORE_MIN_HISTORY_DAYS)
     panel[grammar.CORE] = core.astype(float)
+    panel["alts_beat_btc_60d"] = alts_beat_btc(panel)
     return panel
+
+
+def alts_beat_btc(panel: pd.DataFrame) -> pd.Series:
+    """Per row: the share of its day's core members, BTCUSDT excluded, whose 60-day return
+    (to D-1) beats BTC's; NaN without BTC's return or with fewer than
+    grammar.BREADTH_MIN_MEMBERS members with one."""
+    day = panel["decision_date"]
+    ret = pd.Series(pd.to_numeric(panel["ret_60d"], errors="coerce"), index=panel.index)
+    is_btc = panel["symbol"] == grammar.HEDGE_SYMBOL
+    btc = ret.where(is_btc).groupby(day).transform("max")
+    alt = (panel[grammar.CORE] > 0) & ~is_btc & ret.notna()
+    members = cast(pd.Series, alt.groupby(day).transform("sum")).to_numpy(dtype=float)
+    beating = cast(pd.Series, (alt & (ret > btc)).groupby(day).transform("sum"))
+    enough = (members >= grammar.BREADTH_MIN_MEMBERS) & btc.notna().to_numpy()
+    with np.errstate(invalid="ignore", divide="ignore"):
+        share = np.where(enough, beating.to_numpy(dtype=float) / members, np.nan)
+    return pd.Series(share, index=panel.index, dtype=float)
 
 
 def read_labels(con, horizons: Sequence[int] = grammar.HORIZONS) -> pd.DataFrame:
@@ -421,6 +441,7 @@ def evaluate(disc: Frame, val: Frame, rules: list[Rule], s: Settings) -> list[di
     reach gate 3. `passed` is the highest of gates 1-2 passed."""
     discovery = gate1(disc, rules, s)
     boot = Bootstrap(val.n_days, s.samples, s.seed)
+    days_of: dict[tuple, tuple[int, int]] = {}
     records = []
     for rule in rules:
         record = {
@@ -430,6 +451,13 @@ def evaluate(disc: Frame, val: Frame, rules: list[Rule], s: Settings) -> list[di
             "definition": rule.definition(),
             **discovery[rule.hash],
         }
+        legs = grammar.regime_legs(rule.conditions)
+        if legs:  # grammar v3: the regime must recur in both periods (part of gate 1)
+            if legs not in days_of:
+                days_of[legs] = (regime_days(disc, legs), regime_days(val, legs))
+            record["regime_days_disc"], record["regime_days_val"] = days_of[legs]
+            if record["reason"] is None and min(days_of[legs]) < s.min_regime_days:
+                record["reason"] = "regime_days"
         record["passed"] = 0
         if record["reason"] is None:
             record["passed"] = 1
@@ -439,6 +467,12 @@ def evaluate(disc: Frame, val: Frame, rules: list[Rule], s: Settings) -> list[di
                 record.update(validation(val, rule, boot))
         records.append({k: _clean(v) for k, v in record.items()})
     return records
+
+
+def regime_days(frame: Frame, legs: tuple[grammar.Condition, ...]) -> int:
+    """Decision days of the period on which the regime legs hold (features only, no
+    labels: counting them in validation reads nothing a rule earns)."""
+    return int(np.unique(frame.day[frame.mask(legs)]).size)
 
 
 # --- gates 3-5: over the whole family, every run --------------------------------------
