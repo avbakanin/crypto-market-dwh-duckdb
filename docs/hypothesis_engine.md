@@ -169,6 +169,47 @@ after the daily close and reports what history says. No orders.
   the chain not checked, a kill that is not final, entries counted instead of trade days,
   gate 7 on the registration prior, gate 5 without the day check, a missed day skipped.
 
+## Instruments for market-timing rules (2026-12-03)
+
+The six candidates time the market (excess over the day's average member about 0) and
+meet 10-100 members at once. `research/instruments.py` compares, on the days each rule
+fires over discovery and validation (2020-01 .. 2025-06, the holdout unread, the engine's
+event costs), the rule's coins (equal weights) with BTCUSDT, ETHUSDT and the day's top 10
+by turnover (equal weights). It is not a gate: it filters no rule, it chooses the vehicle.
+
+- Measures: per trade day the mean and median net of the instrument's positions and the
+  hit rate of that day net (one BTC position against 10-100 coins: compared day by day);
+  per position MAE p10 with the leverage it survives (isolated margin, as the message) and
+  the MFE median; per day with a book for every leg the depth within 1 % of the thinnest
+  leg and the size of the whole position at 10 bps on every leg.
+- Decision, fixed before the results: an instrument qualifies when its day net beats
+  0.8 x the coins' on the same days (one-sided p < 0.05 / 3, block bootstrap by day,
+  blocks max(7, horizon)) and it has a higher MAE p10 or a larger size at 10 bps; the
+  qualifier with the highest mean is traded, else the coins. Three comparisons per rule
+  enter the ledger (`instrument:<hash>:<instrument>`, kind `instrument`).
+- Records: `data/signals/candidates/instruments.jsonl`, append-only, one decision per rule
+  (`python -m research.instruments`; the engine runs it for new registrations). With an
+  instrument the log offers its legs from the day after the decision (`instrument`,
+  `members` in the log), gate 6 follows its posterior (its validation on the family prior
+  of the same instrument on the days of all 325 gate-3 rules) and the message says "trade
+  BTCUSDT ... instead of the N members". A rule that keeps its coins gets one line of the
+  alternatives on its days. dbt: `stg_signals__candidate_rules.instrument`.
+- Result (decided 2026-12-03, source note 147): no instrument qualifies for any of the
+  six, the coins stay. Per trade day:
+
+| rule | coins | BTC | ETH | top 10 |
+| --- | --- | --- | --- | --- |
+| rv_30d < q20, btc_ret_30d > q80 (297 d) | +5.2 %, MAE -14 % | +3.6 %, -10 % | +4.5 %, -12 % | +4.9 %, -20 % |
+| funding_7d > q80, btc_ret_7d < q20 (123 d) | +7.8 %, -27 % | +2.8 %, -13 % | +4.0 %, -16 % | +3.8 %, -22 % |
+| rel_btc_ret_7d < q20, btc_ret_7d < q20 (303 d) | +3.0 %, -25 % | +1.6 %, -14 % | +2.0 %, -20 % | +2.2 %, -25 % |
+| top_position_ls < q20, breadth_sma20 < q20 (200 d) | +4.4 %, -20 % | +3.0 %, -13 % | +2.4 %, -17 % | +4.5 %, -24 % |
+| breadth_sma20 < q10 (158 d) | +4.4 %, -26 % | +2.7 %, -13 % | +3.0 %, -21 % | +3.5 %, -25 % |
+| close_to_sma20 < q20, btc_ret_30d > q80 (164 d) | +5.4 %, -20 % | +3.6 %, -11 % | +6.4 %, -13 % | +6.3 %, -21 % |
+
+  BTC and ETH are always safer and 10-100x deeper (size at 10 bps $18-23M and $8-10M
+  against $43k-1.8M for the coins), but earn 30-60 % less; the closest, ETH and the top
+  10 for the last rule, are not shown to be as good on 164 days (p 0.11 and 0.07).
+
 ## Order of work
 
 1. Book depth loaded; features of the new data in `int_um__features_daily` (or a

@@ -268,3 +268,100 @@ def test_leverage_survives_the_mae() -> None:
     assert candidates.leverage(-0.143) == 6
     assert candidates.leverage(-0.0) == candidates.MAX_LEVERAGE
     assert candidates.leverage(-0.9) == 1
+
+
+INSTRUMENT_HISTORY = {
+    **HISTORY, "events": 297, "mean_net": 0.036, "median_net": 0.023, "mae_p10": -0.10,
+    "mfe_median": 0.06,
+}  # fmt: skip
+INSTRUMENT_PRIOR = {**PRIOR, "mean": 0.02, "p_edge": 0.9772498680518209}  # mean / sd = 2
+
+
+def decide(directory: Path, instrument: str, on: date) -> None:
+    comparison = {name: INSTRUMENT_HISTORY for name in candidates.INSTRUMENTS}
+    decision = {
+        "hash": RULE.hash, "instrument": instrument, "decided_on": on.isoformat(),
+        "comparison": {**comparison, candidates.RULE_COINS: HISTORY},
+        "history": None if instrument == candidates.RULE_COINS else INSTRUMENT_HISTORY,
+        "posterior": None if instrument == candidates.RULE_COINS else INSTRUMENT_PRIOR,
+    }  # fmt: skip
+    with (directory / candidates.INSTRUMENTS_FILE).open("a", encoding="utf-8") as out:
+        out.write(json.dumps(decision) + "\n")
+
+
+def test_the_log_offers_the_instrument_from_the_day_after_its_decision(tmp_path: Path) -> None:
+    directory = registered(tmp_path)
+    decide(directory, "top10", date(2026, 11, 30))
+    decide(directory, "btc", date(2026, 11, 30))  # a second decision of a rule is ignored
+    quiet = date(2026, 12, 2)
+    panel = features(quiet)
+    panel.loc[panel["decision_date"] == pd.Timestamp(quiet), "fa"] = -5.0  # the rule is silent
+
+    def logged(day: date) -> dict:
+        result = candidates.run_day(at(day, 0), directory, panel, no_labels(), {})
+        assert result.document is not None
+        return result.document["rules"][0]
+
+    first = logged(date(2026, 11, 30))  # the day of the decision: still the coins
+    assert "instrument" not in first and first["entries"]
+    assert first["entries"] == candidates.todays_entries(panel, [RULE], date(2026, 11, 30))[0]
+    second = logged(date(2026, 12, 1))
+    members = candidates.todays_entries(panel, [RULE], date(2026, 12, 1))[0]
+    assert second["instrument"] == "top10" and second["members"] == len(members) > 0
+    assert [e["turnover_rank"] for e in second["entries"]] == list(range(1, 11))
+    assert second["status"] == candidates.ENTRIES
+    assert second["p_edge"] == pytest.approx(INSTRUMENT_PRIOR["p_edge"])  # gate 6: the instrument
+    third = logged(quiet)  # no member meets the rule: no instrument entry either
+    assert third["status"] == candidates.NO_ENTRIES and third["entries"] == []
+    assert third["instrument"] == "top10" and third["members"] == 0
+    status = json.loads((directory / "status.json").read_text())
+    assert status["rules"][0]["instrument"] == "top10"
+    assert status["rules"][0]["history_mean_net"] == INSTRUMENT_HISTORY["mean_net"]
+
+
+def test_a_rule_that_keeps_its_coins_is_followed_as_registered(tmp_path: Path) -> None:
+    directory = registered(tmp_path)
+    decide(directory, candidates.RULE_COINS, date(2026, 11, 29))
+    day = date(2026, 11, 30)
+    panel = features(day)
+    result = candidates.run_day(at(day, 0), directory, panel, no_labels(), {})
+    assert result.document is not None
+    (rule,) = result.document["rules"]
+    assert "instrument" not in rule and rule["p_edge"] == PRIOR["p_edge"]
+    assert rule["entries"] == candidates.todays_entries(panel, [RULE], day)[0]
+    (effective,) = candidates.effective_registry(directory)
+    assert effective["posterior"] == PRIOR and effective["alternatives"]["btc"]["mean_net"] == 0.036
+
+
+def test_section_shows_the_instrument_instead_of_the_coins(tmp_path: Path) -> None:
+    directory = registered(tmp_path)
+    decide(directory, "btc", date(2026, 11, 29))
+    (effective,) = candidates.effective_registry(directory)
+    entry = {"symbol": "BTCUSDT", "turnover_rank": 1}
+    document = {
+        "rules": [
+            {"hash": RULE.hash, "status": "entries", "entries": [entry], "side": "long",
+             "horizon_days": 7, "p_edge": 0.97, "p_hit": 0.6, "state": "candidate",
+             "instrument": "btc", "members": 47}
+        ]
+    }  # fmt: skip
+    state = candidates.State(candidates.CANDIDATE, None, INSTRUMENT_PRIOR, 0, 0, 1)
+    text = candidates.section(
+        date(2026, 11, 30), [effective], document, {RULE.hash: state}, {"BTCUSDT": 1.0e8}
+    )
+    assert "trade BTCUSDT: BTCUSDT (#1, depth ±1 % $100.0M, <= $20.0M at 10 bps)" in text
+    assert "instead of the 47 members meeting the rule" in text
+    assert "MAE p10 -14%" in text  # the coins', for comparison
+    assert "survives <= 9x" in text and "history 297 trade days: median +2.3%" in text
+    # Kept coins: the alternatives on the same days follow the members.
+    keep = registered(tmp_path / "keep")
+    decide(keep, candidates.RULE_COINS, date(2026, 11, 29))
+    (kept,) = candidates.effective_registry(keep)
+    document["rules"][0] = {
+        **document["rules"][0], "instrument": None,
+        "entries": [{"symbol": f"S{i}USDT", "turnover_rank": i} for i in range(1, 9)],
+    }  # fmt: skip
+    text = candidates.section(date(2026, 11, 30), [kept], document, {RULE.hash: state}, {})
+    assert "8 members: a market bet" in text
+    assert "on its days, per day: coins +5.9% (MAE p10 -14%), BTC +3.6% (MAE p10 -10%)" in text
+    assert "top-10 +3.6%" in text and "coins kept" in text

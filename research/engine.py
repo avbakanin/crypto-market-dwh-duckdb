@@ -331,13 +331,20 @@ def validation(frame: Frame, rule: Rule, boot: Bootstrap) -> dict:
     """Mean net on the validation period, its interval and a one-sided p of mean <= 0 from
     the block-bootstrap standard error (normal: resolves the small p-values BH needs)."""
     net = frame.net[(rule.side, rule.horizon)]
-    hit = frame.mask(rule.conditions) & ~np.isnan(net)
+    return validation_of(frame, frame.mask(rule.conditions), net, rule.horizon, boot)
+
+
+def validation_of(
+    frame: Frame, rows: np.ndarray, net: np.ndarray, horizon: int, boot: Bootstrap
+) -> dict:
+    """validation() of any positions: `rows` of the frame, their net of that horizon."""
+    hit = rows & ~np.isnan(net)
     events = int(hit.sum())
     if events == 0:
         return {"val_events": 0, "val_days": 0, "val_mean": None, "val_p": 1.0}
     sums = np.bincount(frame.day[hit], weights=net[hit], minlength=boot.n_days)
     counts = np.bincount(frame.day[hit], minlength=boot.n_days).astype(float)
-    mean, boot_means = stats.block_bootstrap_sums(sums, counts, boot.index(max(7, rule.horizon)))
+    mean, boot_means = stats.block_bootstrap_sums(sums, counts, boot.index(max(7, horizon)))
     se = float(np.std(boot_means, ddof=1))
     p = 0.5 * math.erfc(mean / se / math.sqrt(2)) if se > 0 else float(mean <= 0)
     low, high = np.percentile(boot_means, [2.5, 97.5])
@@ -462,21 +469,21 @@ def summary(frame: Frame, rule: Rule) -> dict:
 # --- probability of an entry: empirical Bayes over the gate-3 family ------------------
 
 
-def family_prior(val: Frame, family: list[tuple[dict, Rule]]) -> dict:
+def family_prior(records: list[dict], hits: list[tuple[float, int]]) -> dict:
     """Priors from every rule that reached gate 3 (selected on discovery, so its validation
     numbers are unbiased): normal for the mean net, beta for the hit rate, by the method of
-    moments; the effective size of a rule's evidence is its number of event days."""
-    means = np.array([r["val_mean"] for r, _ in family], dtype=float)
-    se = np.array([standard_error(r) for r, _ in family], dtype=float)
+    moments; the effective size of a rule's evidence is its number of event days. `records`
+    hold the validation statistics, `hits` validation_hits() of the same rules."""
+    means = np.array([r["val_mean"] for r in records], dtype=float)
+    se = np.array([standard_error(r) for r in records], dtype=float)
     tau2 = max(float(np.var(means, ddof=1)) - float(np.mean(se**2)), 1e-6)
-    hits = [validation_hits(val, rule) for _, rule in family]
     rates = np.array([h for h, _ in hits], dtype=float)
     days = np.maximum(np.array([d for _, d in hits], dtype=float), 1)
     p = float(rates.mean())
     between = float(np.var(rates, ddof=1)) - float(np.mean(p * (1 - p) / days))
     concentration = 1_000.0 if between <= 0 else min(max(p * (1 - p) / between - 1, 2.0), 1e3)
     return {
-        "rules": len(family),
+        "rules": len(records),
         "mean": float(means.mean()),
         "sd": math.sqrt(tau2),
         "hit_alpha": p * concentration,
@@ -491,8 +498,12 @@ def standard_error(record: dict) -> float:
 
 def validation_hits(val: Frame, rule: Rule) -> tuple[float, int]:
     """Hit rate of the validation events and their number of distinct days."""
-    net = val.net[(rule.side, rule.horizon)]
-    hit = val.mask(rule.conditions) & ~np.isnan(net)
+    return hits_of(val, val.mask(rule.conditions), val.net[(rule.side, rule.horizon)])
+
+
+def hits_of(val: Frame, rows: np.ndarray, net: np.ndarray) -> tuple[float, int]:
+    """validation_hits() of any positions."""
+    hit = rows & ~np.isnan(net)
     if not hit.any():
         return 0.5, 0
     return float((net[hit] > 0).mean()), int(np.unique(val.day[hit]).size)
@@ -522,6 +533,29 @@ def normal_cdf(z: float) -> float:
     return 0.5 * math.erfc(-z / math.sqrt(2))
 
 
+def frames(panel: pd.DataFrame, rules: list[Rule], s: Settings) -> tuple[Frame, Frame, Frame]:
+    """Discovery, validation and the whole period, with the thresholds of the rules'
+    features."""
+    features = sorted({c.feature for r in rules for c in r.conditions})
+    horizons = sorted({r.horizon for r in rules})
+    panel = prepare(panel, features)
+    th = grammar.thresholds(panel, tuple(features))
+    return (
+        Frame(panel, th, s.discovery_start, s.validation_start, horizons),
+        Frame(panel, th, s.validation_start, s.end, horizons),
+        Frame(panel, th, s.discovery_start, s.end, horizons),
+    )
+
+
+def gate3_family(records: dict[str, dict]) -> list[Rule]:
+    """The rules of every record that reached gate 3 (the empirical-Bayes family)."""
+    return [
+        Rule.from_definition(r["definition"])
+        for r in records.values()
+        if r.get("val_p") is not None
+    ]
+
+
 @dataclass
 class Outcome:
     new_records: list[dict]  # first evaluations of this run, for results.jsonl
@@ -538,13 +572,7 @@ def run(
     family_rules = {r.hash: r for r in rules}
     for record in known.values():
         family_rules.setdefault(record["hash"], Rule.from_definition(record["definition"]))
-    features = sorted({c.feature for r in family_rules.values() for c in r.conditions})
-    horizons = sorted({r.horizon for r in family_rules.values()})
-    panel = prepare(panel, features)
-    th = grammar.thresholds(panel, tuple(features))
-    disc = Frame(panel, th, s.discovery_start, s.validation_start, horizons)
-    val = Frame(panel, th, s.validation_start, s.end, horizons)
-    full = Frame(panel, th, s.discovery_start, s.end, horizons)
+    disc, val, full = frames(panel, list(family_rules.values()), s)
 
     new = [r for r in rules if r.hash not in known]
     new_records = evaluate(disc, val, new, s)
@@ -560,7 +588,11 @@ def run(
     kept = deduplicate(full, [family_rules[h] for h in passed4], s.max_jaccard, s.max_day_jaccard)
     passed5 = {r.hash for r in kept}
     family = [(records[h], family_rules[h]) for h in q]
-    prior = family_prior(val, family) if len(family) >= 2 else None
+    prior = (
+        family_prior([r for r, _ in family], [validation_hits(val, rule) for _, rule in family])
+        if len(family) >= 2
+        else None
+    )
 
     table = pd.DataFrame(
         [
@@ -711,6 +743,13 @@ def main(argv: Sequence[str] | None = None, today: Callable[[], date] = utc_toda
     new = candidates.register(outcome.survivors, run_id, today(), registry)
     print(json.dumps(outcome.funnel))
     print(f"registered as candidates: {len(new)} (entries from the next decision day)")
+    if new:
+        from research import instruments
+
+        for decision in instruments.run(
+            panel, args.candidates_dir, read_results(), today(), run_id
+        ):
+            print(instruments.describe(decision))
     for survivor in outcome.survivors:
         print(
             f"{survivor['text']}: val mean {survivor['val_mean']:.4f}, "

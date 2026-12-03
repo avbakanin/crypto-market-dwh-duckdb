@@ -23,6 +23,13 @@ its last 90 days of trades alone (flat prior) give P(mean net > 0) < 0.2: on the
 registration prior a decay would hide for months (90 days at -3 % a trade still read 0.67).
 Killed and demoted are final.
 Event costs and labels are the engine's (research.engine.read_labels).
+
+Instruments (research/instruments.py): a rule that times the market may be traded through
+BTCUSDT, ETHUSDT or the day's top-10 by turnover instead of its coins. The decision is made
+once per rule (instruments.jsonl, append-only); from the next decision day the log records
+what is offered: on a day the rule fires, the instrument's legs as its entries, with the
+instrument and the number of members meeting the rule. Gate 6 then follows the
+instrument's posterior and history (entries logged before the decision stay as logged).
 """
 
 from __future__ import annotations
@@ -69,6 +76,11 @@ ENTRIES_SHOWN = 6
 MARKET_SHOWN = 3
 MAX_LEVERAGE = 20
 EPOCH = date(1970, 1, 1)
+RULE_COINS = "rule"  # the members meeting the rule, equal weights
+INSTRUMENT_SYMBOLS = {"btc": "BTCUSDT", "eth": "ETHUSDT"}
+TOP_N = 10
+INSTRUMENTS = ("btc", "eth", "top10")
+INSTRUMENTS_FILE = "instruments.jsonl"
 # No prior: the window's evidence alone (a sd this wide leaves the forward estimate as is).
 FLAT = {"mean": 0.0, "sd": 1e6, "hit_alpha": 1.0, "hit_beta": 1.0}
 
@@ -125,6 +137,63 @@ def read_promotions(path: Path = PROMOTIONS) -> dict[str, date]:
         return {}
     with path.open(encoding="utf-8", newline="") as rows:
         return {r["hash"]: date.fromisoformat(r["promoted_on"]) for r in csv.DictReader(rows)}
+
+
+def instrument_rows(symbols: np.ndarray, ranks: np.ndarray, instrument: str) -> np.ndarray:
+    """The positions of an instrument among members (of one day or many): its contract, or
+    the members ranked within the top TOP_N by turnover. One definition for the history
+    (research/instruments.py) and the log."""
+    if instrument == "top10":
+        return np.asarray(ranks, dtype=float) <= TOP_N
+    return np.asarray(symbols) == INSTRUMENT_SYMBOLS[instrument]
+
+
+def read_instruments(path: Path) -> dict[str, dict]:
+    """The first decision per rule hash (append-only: a rule is decided once)."""
+    out: dict[str, dict] = {}
+    for decision in read_registry(path):
+        out.setdefault(decision["hash"], decision)
+    return out
+
+
+def instrument_on(decision: dict | None, day: date) -> str | None:
+    """The instrument offered on `day` instead of the rule's coins, or None."""
+    if decision is None or decision["instrument"] == RULE_COINS:
+        return None
+    return decision["instrument"] if date.fromisoformat(decision["decided_on"]) < day else None
+
+
+def with_instruments(registry: list[dict], decisions: dict[str, dict]) -> list[dict]:
+    """Registrations as gate 6 and the message follow them: a rule traded through an
+    instrument quotes the instrument's history and posterior; `coins` keeps the history of
+    the rule's coins on the same days (per trade day), for comparison. A rule that keeps
+    its coins carries the comparison only (`alternatives`, for the message)."""
+    out = []
+    for registration in registry:
+        decision = decisions.get(registration["hash"])
+        if decision is None:
+            out.append(registration)
+            continue
+        if decision["instrument"] == RULE_COINS:
+            out.append({**registration, "alternatives": decision["comparison"]})
+            continue
+        out.append(
+            {
+                **registration,
+                "instrument": decision["instrument"],
+                "history": decision["history"],
+                "posterior": decision["posterior"],
+                "coins": decision["comparison"][RULE_COINS],
+            }
+        )
+    return out
+
+
+def effective_registry(candidates_dir: Path) -> list[dict]:
+    return with_instruments(
+        read_registry(candidates_dir / "registry.jsonl"),
+        read_instruments(candidates_dir / INSTRUMENTS_FILE),
+    )
 
 
 # --- the log --------------------------------------------------------------------------
@@ -355,11 +424,34 @@ def todays_entries(features: pd.DataFrame, rules: list[Rule], day: date) -> list
     return out
 
 
+def instrument_legs(
+    features: pd.DataFrame, day: date, instruments: list[str | None]
+) -> list[tuple[str, list[dict]] | None]:
+    """Per rule: its instrument on `day` and the instrument's members, by turnover rank."""
+    pick = features["decision_date"].to_numpy() == np.datetime64(day, "ns")
+    today = features.loc[pick]
+    symbols, ranks = today["symbol"].to_numpy(), today["turnover_rank"].to_numpy(dtype=float)
+    out: list[tuple[str, list[dict]] | None] = []
+    for instrument in instruments:
+        if instrument is None:
+            out.append(None)
+            continue
+        rows = np.flatnonzero(instrument_rows(symbols, ranks, instrument))
+        rows = rows[np.argsort(ranks[rows], kind="stable")]
+        legs = [{"symbol": str(symbols[i]), "turnover_rank": int(ranks[i])} for i in rows]
+        out.append((instrument, legs))
+    return out
+
+
 def day_rules(
-    followed: list[dict], found: list[list[dict]] | None, current: dict[str, State]
+    followed: list[dict],
+    found: list[list[dict]] | None,
+    current: dict[str, State],
+    offered: list[tuple[str, list[dict]] | None] | None = None,
 ) -> list[dict]:
     """The log's rules of a day: entries (or none) of active rules, inactive ones, or every
-    rule missed when `found` is None."""
+    rule missed when `found` is None. A rule with an instrument in `offered` enters the
+    instrument's legs on the days it fires (members: how many coins met it)."""
     rules = []
     for i, registration in enumerate(followed):
         state = current[registration["hash"]]
@@ -375,8 +467,17 @@ def day_rules(
             rule.update(status=MISSED, entries=[])
         elif state.state not in ACTIVE:
             rule.update(status=INACTIVE, entries=[])
-        else:
+        elif offered is None or offered[i] is None:
             rule.update(status=ENTRIES if found[i] else NO_ENTRIES, entries=found[i])
+        else:
+            instrument, legs = cast(tuple[str, list[dict]], offered[i])
+            entries = legs if found[i] else []
+            rule.update(
+                status=ENTRIES if entries else NO_ENTRIES,
+                entries=entries,
+                instrument=instrument,
+                members=len(found[i]),
+            )
         rules.append(rule)
     return rules
 
@@ -416,26 +517,59 @@ def is_market_timing(history: dict) -> bool:
     return history["mean_excess"] < 0.2 * history["mean_net"]
 
 
+def instrument_label(instrument: str) -> str:
+    return INSTRUMENT_SYMBOLS.get(instrument) or f"the top-{TOP_N} by turnover, equal weights"
+
+
+def alternatives_line(comparison: dict) -> str:
+    """The instruments on the rule's days, per trade day, when none was as good."""
+    cells = [
+        f"{INSTRUMENT_SYMBOLS.get(name, f'top-{TOP_N}').removesuffix('USDT')} "
+        f"{pct(comparison[name]['mean_net'])} (MAE p10 {pct(comparison[name]['mae_p10'], '.0%')})"
+        for name in INSTRUMENTS
+    ]
+    coins = comparison[RULE_COINS]
+    return (
+        f"  on its days, per day: coins {pct(coins['mean_net'])} (MAE p10 "
+        f"{pct(coins['mae_p10'], '.0%')}), {', '.join(cells)}; no instrument as good: coins kept"
+    )
+
+
 def rule_block(registration: dict, logged: dict, state: State, depth: dict[str, float]) -> str:
     history, post = registration["history"], state.posterior
     side = registration["definition"]["side"].upper()
     entries = logged["entries"]
-    if is_market_timing(history):
+    if logged.get("instrument"):
+        label, coins_history = instrument_label(logged["instrument"]), registration["coins"]
+        shown = ", ".join(entry_line(e, depth) for e in entries[:MARKET_SHOWN])
+        more = f" +{len(entries) - MARKET_SHOWN} more" if len(entries) > MARKET_SHOWN else ""
+        coins = (
+            f"  trade {label}: {shown}{more} - instead of the {logged['members']} members "
+            f"meeting the rule (on its days their mean {pct(coins_history['mean_net'])}, "
+            f"MAE p10 {pct(coins_history['mae_p10'], '.0%')})"
+        )
+        excess = f"per trade day; vs the day's average member {pct(history['mean_excess'])}"
+        cases = f"{history['days']:,} trade days"
+    elif is_market_timing(history):
         shown = ", ".join(entry_line(e, depth) for e in entries[:MARKET_SHOWN])
         members = f"{len(entries)} members: a market bet; the most traded"
         coins = f"  {members} - {shown}"
         excess = f"≈ market timing (vs the day's average member {pct(history['mean_excess'])})"
+        cases = f"{history['events']:,} cases"
+        if registration.get("alternatives"):
+            coins += "\n" + alternatives_line(registration["alternatives"])
     else:
         shown = ", ".join(entry_line(e, depth) for e in entries[:ENTRIES_SHOWN])
         more = f" +{len(entries) - ENTRIES_SHOWN} more" if len(entries) > ENTRIES_SHOWN else ""
         coins = f"  {shown}{more}"
         excess = f"vs the day's average member {pct(history['mean_excess'])}"
+        cases = f"{history['events']:,} cases"
     return "\n".join(
         [
             f"{registration['text'].split(' -> ')[0]} -> {side} "
             f"{registration['definition']['horizon']}d · {state.state.upper()}",
             f"  P(edge>0) {probability(post['p_edge'])}, hit ~{post['p_hit']:.0%}, expected net "
-            f"{pct(post['mean'])} · history {history['events']:,} cases: median "
+            f"{pct(post['mean'])} · history {cases}: median "
             f"{pct(history['median_net'])}, mean {pct(history['mean_net'])}; {excess}",
             f"  stop beyond MAE p10 {pct(history['mae_p10'], '.0%')} (survives <= "
             f"{leverage(history['mae_p10'])}x) · target MFE median "
@@ -491,6 +625,7 @@ def status_document(
                 "side": r["definition"]["side"],
                 "horizon_days": r["definition"]["horizon"],
                 "registered_on": r["registered_on"],
+                "instrument": r.get("instrument", RULE_COINS),
                 "state": s.state,
                 "state_since": s.since.isoformat() if s.since else None,
                 "closed_trades": s.closed,
@@ -536,6 +671,8 @@ def run_day(
     logged (the next run logs the day as missed)."""
     today = now.astimezone(UTC).date()
     registry = read_registry(candidates_dir / "registry.jsonl")
+    decisions = read_instruments(candidates_dir / INSTRUMENTS_FILE)
+    followed_as = with_instruments(registry, decisions)  # gate 6 follows the instrument
     log_dir = candidates_dir / "log"
     last, prev = verify(log_dir, registry)
     start = first_day(registry)
@@ -544,7 +681,7 @@ def run_day(
 
     def current_states(as_of: date) -> tuple[pd.DataFrame, dict[str, State]]:
         scored = outcomes(logged_entries(read_log(log_dir)), labels)
-        return scored, states(registry, scored, as_of, promotions)
+        return scored, states(followed_as, scored, as_of, promotions)
 
     late: list[date] = []
     day = start if last is None else last + timedelta(days=1)
@@ -563,16 +700,18 @@ def run_day(
             followed = followed_on(registry, today)
             rules = [Rule.from_definition(r["definition"]) for r in followed]
             found = todays_entries(features, rules, today)
+            instruments = [instrument_on(decisions.get(r["hash"]), today) for r in followed]
+            offered = instrument_legs(features, today, instruments)
             written = clock() if clock else now
             if written < journal.entry_time(today):
-                rules_of_day = day_rules(followed, found, current)
+                rules_of_day = day_rules(followed, found, current, offered)
                 prev = write_day(log_dir, today, rules_of_day, prev, written)
             else:
                 print(f"candidates: {today} decided after its entry; the next run logs it missed")
         if path.exists():
             document = json.loads(path.read_bytes())
     scored, current = current_states(today)
-    body = json.dumps(status_document(today, registry, scored, current), indent=1) + "\n"
+    body = json.dumps(status_document(today, followed_as, scored, current), indent=1) + "\n"
     candidates_dir.mkdir(parents=True, exist_ok=True)
     (candidates_dir / "status.json").write_bytes(body.encode())
     return DayResult(document, current, late)
@@ -622,4 +761,5 @@ def daily_section(
             return None, True
         symbols = sorted({e["symbol"] for r in result.document["rules"] for e in r["entries"]})
         depth = depth_for(con, today, symbols)
+    registry = effective_registry(candidates_dir)
     return section(today, registry, result.document, result.states, depth), False

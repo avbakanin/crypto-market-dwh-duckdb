@@ -26,6 +26,8 @@ select
     r ->> 'side' as side,
     (r ->> 'horizon_days')::integer as horizon_days,
     (r ->> 'registered_on')::date as registered_on,
+    -- what is traded: the rule's coins, or BTC / ETH / the top 10 (research/instruments.py)
+    coalesce(r ->> 'instrument', 'rule') as instrument,
     r ->> 'state' as state,
     (r ->> 'state_since')::date as state_since,
     (r ->> 'closed_trades')::integer as closed_trades,
