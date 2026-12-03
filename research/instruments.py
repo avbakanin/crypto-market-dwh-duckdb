@@ -42,7 +42,7 @@ from typing import cast
 import numpy as np
 import pandas as pd
 
-from research import engine, ledger, stats
+from research import engine, grammar, ledger, stats
 from research.grammar import Rule
 from signals import candidates
 from signals.candidates import INSTRUMENTS, RULE_COINS
@@ -256,8 +256,15 @@ def run(
     path = candidates_dir / candidates.INSTRUMENTS_FILE
     decided = candidates.read_instruments(path)
     registry = candidates.read_registry(candidates_dir / "registry.jsonl")
-    pending = [r for r in registry if r["hash"] not in decided]
-    decisions = decide(panel, pending, engine.gate3_family(results), day, run_id, s)
+    # A hedged rule has its instrument (the coins with the BTCUSDT hedge); the instruments'
+    # family priors are of the unhedged gate-3 rules.
+    pending = [
+        r
+        for r in registry
+        if r["hash"] not in decided and r["definition"]["side"] not in grammar.HEDGED_SIDES
+    ]
+    family = [r for r in engine.gate3_family(results) if not r.hedged]
+    decisions = decide(panel, pending, family, day, run_id, s)
     if decisions:
         record(decisions, path, run_id, ledger_path)
     return decisions

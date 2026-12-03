@@ -210,6 +210,57 @@ by turnover (equal weights). It is not a gate: it filters no rule, it chooses th
   against $43k-1.8M for the coins), but earn 30-60 % less; the closest, ETH and the top
   10 for the last rule, are not shown to be as good on 164 days (p 0.11 and 0.07).
 
+## Grammar v2: factors, regime, hedged sides (2026-12-03)
+
+Grammar v1's survivors are all long and all time the market; the validation period
+(2023-07 .. 2025-06) was mostly a bull market, and in a falling market the system has
+nothing to say. Of v1's shorts, 5,479 of 8,000 fail discovery on the mean (longs 3,106);
+64 reach gate 3, the best at p 0.009, short of BH. v2 gives shorts two routes: an
+absolute short in a regime the new data describes, and a hedged short against BTC that
+earns in a rising market.
+
+- New data (`ingestion/extract_market.py`, DAG task `extract_market`, free and keyless):
+  Deribit DVOL of BTC and ETH (daily candles from 2021-03-24), DefiLlama stablecoin
+  circulation (daily from 2017-11), FRED VIXCLS, DGS10, SP500 (CSV without a key). Each
+  record is extracted once, the first value seen; landing zones `deribit_dvol_1d`,
+  `defillama_stablecoins_1d`, `fred_daily`; staging `stg_market__*`;
+  `int_market__regime_daily` per decision day with what the 00:07 run has: DVOL of D-1,
+  stablecoins of D-2, FRED as of three business days back (VIX shows up one or two days
+  late; source note 148), BTC realized volatility of D-1. Unit test: rows after each
+  cutoff change nothing.
+- Features: factors as the day's centred cross-sectional ranks (`research.data`, plus the
+  7-day premium): `rank_ret_7d` (reversal), `rank_ret_60d` (momentum), `rank_rv_30d` (low
+  volatility), `rank_funding_7d`, `rank_premium_7d` (carry), `rank_beta_btc_30d` (betting
+  against beta) and the coin's own `ret_60d` (time-series momentum); regime: `dvol_btc`,
+  `dvol_btc_chg_7d`, `stablecoins_chg_30d`, `vix`, `vix_chg_7d`, `spx_ret_30d`,
+  `dgs10_chg_30d`, `btc_rv_30d`. Thresholds as in v1 (pooled history before the month).
+- Core universe, a filter on every v2 rule (not a quantile, no neighbours): turnover rank
+  <= 50 and >= 180 days of history.
+- Hedged sides `long_hedged` / `short_hedged`: the coin's trade plus the opposite BTCUSDT
+  trade of beta_btc_30d (decision day, clipped to [0, 3]): the forward test's hedge. Per
+  unit of the coin's notional: net and cost add up (gate 2 doubles the pair's costs), MAE
+  adds up (a bound), MFE is the larger of two lower bounds; BTCUSDT itself and members
+  without a beta have no hedged trade. A hedged rule takes no instrument decision (the
+  hedge is its instrument); the log carries `hedge_ratio` per entry and the message says
+  "SHORT + LONG BTCUSDT (beta)" with the ratio.
+- Rules (`grammar.rules_v2`, 13,440): the 15 new features alone on the q10 / q20 / q80 /
+  q90 tails, factor x regime pairs (7 x 13, v1 regime included) on the q20 / q80 tails,
+  all on four sides; the new regime x the 26 v1 contract features on the q20 / q80 tails,
+  long and short; horizons 1 / 3 / 7 / 14. Cumulative grammar 29,312; v1 rules keep their
+  hashes and are not scored again. Gates and periods as in v1; the BH family is every rule
+  of both versions that reached gate 3. A gate-3 rule without validation events stays in BH
+  (p = 1) but out of the empirical-Bayes prior (the first v2 run had such rules).
+- First run (2026-12-03, source note 148): 13,440 new rules -> gate 1: 3,289 -> gate 2: 213
+  (BH family 538 with v1) -> gate 3: 58 -> gate 4: 30 -> gate 5: 9, the six v1 candidates and
+  three new ones, all long and all market timing: `vix > q80 and turnover_z_30d < q20` (14
+  d), `vix_chg_7d < q20 and premium_1d > q80` (7 d), `dvol_btc_chg_7d > q80 and
+  rel_btc_ret_7d < q20` (14 d), each in the core universe. No short reaches BH (best p 0.009,
+  0.005 needed). The core's hedged short averages -0.41 % per 7 days in discovery (the 2021
+  alt season) and +0.44 % in validation: the fixed periods disagree on alts against BTC, so
+  a short must hold in both regimes.
+- Not in v2: vol targeting (a sizing rule, not an entry; the message's size from depth
+  stays), Deribit skew (no free history), dollar index (FRED publishes it weekly).
+
 ## Order of work
 
 1. Book depth loaded; features of the new data in `int_um__features_daily` (or a

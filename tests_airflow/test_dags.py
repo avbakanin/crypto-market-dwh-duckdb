@@ -84,6 +84,7 @@ EXTRACTS = {
     "extract_long_short",
     "extract_archive",
     "extract_um_api",
+    "extract_market",
 }
 LOAD_AND_AFTER = {
     "load_raw",

@@ -50,7 +50,8 @@ from research.grammar import Rule
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ENGINE_DIR = ledger.RESEARCH_DIR / "engine"
-LABEL_NAMES = ("nl", "ns", "mael", "maes", "mfel", "mfes", "cost")
+LABELS_OF = grammar.SIDE_LABELS
+LABEL_NAMES = tuple(dict.fromkeys(n for names in LABELS_OF.values() for n in names))
 
 TAKER_FEE_BPS = 5  # dbt var taker_fee_bps
 ORDER_USD = 10_000  # dbt var slippage_order_usd
@@ -92,20 +93,38 @@ def connect(warehouse: Path):
 
 
 def read_features(con, since: date | None = None) -> pd.DataFrame:
-    """Features of both feature models per (decision day, member), with the day's ranks."""
+    """Features of the feature models and the market regime per (decision day, member),
+    with the day's ranks and the core filter (grammar v2)."""
     where = "" if since is None else f"where f.decision_date >= '{since.isoformat()}'"
     features = con.execute(
-        "select f.*, s.* exclude (decision_date, symbol, turnover_rank) "
+        "select f.*, s.* exclude (decision_date, symbol, turnover_rank), "
+        "r.* exclude (decision_date) "
         "from staging.int_um__features_daily as f "
         "left join staging.int_um__structure_features_daily as s "
-        f"using (decision_date, symbol) {where}"
+        "using (decision_date, symbol) "
+        "left join staging.int_market__regime_daily as r using (decision_date) "
+        f"{where}"
     ).df()
     extra = tuple(c for c in features.columns if c not in ("decision_date", "symbol"))
-    return data.feature_panel(features, extra=extra)
+    return grammar_features(data.feature_panel(features, extra=extra))
+
+
+def grammar_features(panel: pd.DataFrame) -> pd.DataFrame:
+    """Grammar v2's derived columns: the day's centred rank of the 7-day premium (the other
+    ranks come from research.data) and the core filter (1.0 / 0.0)."""
+    panel = panel.copy()
+    premium = pd.Series(pd.to_numeric(panel["premium_7d"], errors="coerce"), index=panel.index)
+    panel["rank_premium_7d"] = premium.groupby(panel["decision_date"]).rank(pct=True) - 0.5
+    rank = np.asarray(pd.to_numeric(panel["turnover_rank"], errors="coerce"), dtype=float)
+    history = np.asarray(pd.to_numeric(panel["history_days"], errors="coerce"), dtype=float)
+    core = (rank <= grammar.CORE_MAX_RANK) & (history >= grammar.CORE_MIN_HISTORY_DAYS)
+    panel[grammar.CORE] = core.astype(float)
+    return panel
 
 
 def read_labels(con, horizons: Sequence[int] = grammar.HORIZONS) -> pd.DataFrame:
-    """Wide labels <name>_<h> per (decision day, member), event costs applied."""
+    """Wide labels <name>_<h> per (decision day, member), event costs applied, with the
+    hedged sides' labels (beta_btc_30d of the decision day)."""
     labels = con.execute(
         "select decision_date, symbol, horizon_days, net_return_long::double as nl, "
         "net_return_short::double as ns, mae_long::double as mael, "
@@ -121,9 +140,16 @@ def read_labels(con, horizons: Sequence[int] = grammar.HORIZONS) -> pd.DataFrame
     keys = labels[["decision_date", "symbol"]].drop_duplicates()
     keys["decision_date"] = pd.to_datetime(keys["decision_date"])
     wide = event_study.attach_labels(keys, labels)
+    beta = con.execute(
+        "select decision_date, symbol, beta_btc_30d::double as beta_btc_30d "
+        "from staging.int_um__features_daily"
+    ).df()
     depth["decision_date"] = pd.to_datetime(depth["decision_date"])
+    beta["decision_date"] = pd.to_datetime(beta["decision_date"])
     wide = wide.merge(depth, on=["decision_date", "symbol"], how="left")
-    return apply_event_costs(wide, horizons)
+    wide = apply_event_costs(wide, horizons)
+    wide = wide.merge(beta, on=["decision_date", "symbol"], how="left")
+    return add_hedged_labels(wide, horizons).drop(columns="beta_btc_30d")
 
 
 def read_panel(warehouse: Path, horizons: Sequence[int] = grammar.HORIZONS) -> pd.DataFrame:
@@ -150,6 +176,44 @@ def apply_event_costs(panel: pd.DataFrame, horizons: Iterable[int]) -> pd.DataFr
         panel[f"ns_{h}"] = panel[f"ns_{h}"].to_numpy(dtype=float) - extra
         panel[f"cost_{h}"] = event_cost
     return panel
+
+
+def hedge_ratio(beta: np.ndarray) -> np.ndarray:
+    """BTCUSDT notional per unit of the coin's: beta clipped to [0, max] (the forward test's
+    hedge); NaN where beta is missing."""
+    return np.clip(beta, 0.0, grammar.HEDGE_MAX_BETA)
+
+
+def add_hedged_labels(wide: pd.DataFrame, horizons: Iterable[int]) -> pd.DataFrame:
+    """Labels of the hedged sides, per unit of the coin's notional: the coin's trade plus
+    the opposite BTCUSDT trade of hedge_ratio(beta_btc_30d) on the same day and horizon.
+    Net and cost add up; MAE adds up (a bound: the legs' worst moments may differ, the pair
+    never does worse); MFE is the larger of two lower bounds, the coin's best with the
+    hedge at its worst and the pair's net. BTCUSDT itself and rows without beta: NaN."""
+    wide = wide.copy()
+    btc_columns = [f"{n}_{h}" for h in horizons for n in ("nl", "ns", "mael", "maes", "cost")]
+    btc = wide.loc[wide["symbol"] == grammar.HEDGE_SYMBOL, ["decision_date", *btc_columns]]
+    hedge = wide[["decision_date"]].merge(
+        btc.rename(columns={c: f"btc_{c}" for c in btc_columns}), on="decision_date", how="left"
+    )
+    ratio = hedge_ratio(wide["beta_btc_30d"].to_numpy(dtype=float))
+    ratio[wide["symbol"].to_numpy() == grammar.HEDGE_SYMBOL] = np.nan
+    for h in horizons:
+        leg = {n: hedge[f"btc_{n}_{h}"].to_numpy(dtype=float) for n in ("nl", "ns", "mael", "maes")}
+        own = {n: wide[f"{n}_{h}"].to_numpy(dtype=float) for n in ("nl", "ns", "mael", "maes")}
+        nlh = own["nl"] + ratio * leg["ns"]
+        nsh = own["ns"] + ratio * leg["nl"]
+        wide[f"nlh_{h}"] = nlh
+        wide[f"nsh_{h}"] = nsh
+        wide[f"maelh_{h}"] = own["mael"] + ratio * leg["maes"]
+        wide[f"maesh_{h}"] = own["maes"] + ratio * leg["mael"]
+        mfel = wide[f"mfel_{h}"].to_numpy(dtype=float)
+        mfes = wide[f"mfes_{h}"].to_numpy(dtype=float)
+        wide[f"mfelh_{h}"] = np.maximum(mfel + ratio * leg["maes"], nlh)
+        wide[f"mfesh_{h}"] = np.maximum(mfes + ratio * leg["mael"], nsh)
+        btc_cost = hedge[f"btc_cost_{h}"].to_numpy(dtype=float)
+        wide[f"costh_{h}"] = wide[f"cost_{h}"].to_numpy(dtype=float) + ratio * btc_cost
+    return wide
 
 
 class Frame:
@@ -182,22 +246,16 @@ class Frame:
         groups = np.column_stack([self.symbol, grammar.month_number(dates), np.nan_to_num(regime)])
         self.placebo_groups = np.unique(groups, axis=0, return_inverse=True)[1].ravel()
         self._x: dict[str, np.ndarray] = {}
-        self.net = {
-            (side, h): sub[f"{'nl' if side == 'long' else 'ns'}_{h}"].to_numpy(dtype=float)
-            for side in grammar.SIDES
-            for h in horizons
-        }
-        self.mae = {
-            (side, h): sub[f"{'mael' if side == 'long' else 'maes'}_{h}"].to_numpy(dtype=float)
-            for side in grammar.SIDES
-            for h in horizons
-        }
-        self.mfe = {
-            (side, h): sub[f"{'mfel' if side == 'long' else 'mfes'}_{h}"].to_numpy(dtype=float)
-            for side in grammar.SIDES
-            for h in horizons
-        }
-        self.cost = {h: sub[f"cost_{h}"].to_numpy(dtype=float) for h in horizons}
+
+        def label(name: str, h: int) -> np.ndarray:
+            column = f"{name}_{h}"  # a panel without hedged labels: the hedged sides never hit
+            return sub[column].to_numpy(dtype=float) if column in sub else np.full(self.n, np.nan)
+
+        keys = [(side, h) for side in grammar.ALL_SIDES for h in horizons]
+        self.net = {(s, h): label(LABELS_OF[s][0], h) for s, h in keys}
+        self.mae = {(s, h): label(LABELS_OF[s][1], h) for s, h in keys}
+        self.mfe = {(s, h): label(LABELS_OF[s][2], h) for s, h in keys}
+        self.cost = {(s, h): label(LABELS_OF[s][3], h) for s, h in keys}
         self._base: dict[tuple[str, int], np.ndarray] = {}
 
     def x(self, feature: str) -> np.ndarray:
@@ -307,7 +365,7 @@ def gate2(frame: Frame, rule: Rule, s: Settings) -> str | None:
     for keys in (frame.symbol[hit], frame.day[hit]):
         if np.bincount(keys, weights=values).max() > s.max_share * total:
             return "concentration"
-    if not (values - (s.cost_multiple - 1) * frame.cost[rule.horizon][hit]).mean() > 0:
+    if not (values - (s.cost_multiple - 1) * frame.cost[column][hit]).mean() > 0:
         return "costs"
     return None
 
@@ -587,7 +645,9 @@ def run(
     passed4 = [h for h in passed3 if p4[h] < s.placebo_alpha]
     kept = deduplicate(full, [family_rules[h] for h in passed4], s.max_jaccard, s.max_day_jaccard)
     passed5 = {r.hash for r in kept}
-    family = [(records[h], family_rules[h]) for h in q]
+    # The prior's family: gate-3 rules with validation events (a rule may reach gate 3 and
+    # never fire in validation: it stays in BH with p = 1 but has no mean to pool).
+    family = [(records[h], family_rules[h]) for h in q if records[h].get("val_events")]
     prior = (
         family_prior([r for r, _ in family], [validation_hits(val, rule) for _, rule in family])
         if len(family) >= 2
@@ -726,7 +786,7 @@ def main(argv: Sequence[str] | None = None, today: Callable[[], date] = utc_toda
 
     from research.run import git_state
 
-    rules = grammar.rules()
+    rules = grammar.grammar_rules()
     s = Settings()
     panel = read_panel(args.warehouse)
     ledger.backfill()

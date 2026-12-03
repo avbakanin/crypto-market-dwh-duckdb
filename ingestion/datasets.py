@@ -15,6 +15,7 @@ from ingestion import (
     extract_funding,
     extract_klines,
     extract_long_short,
+    extract_market,
     extract_open_interest,
     extract_um_api,
 )
@@ -194,6 +195,27 @@ UM_LIQUIDATIONS = RawDataset(
     key_sql="payload::VARCHAR",  # the whole record (collect_liquidations.canonical)
 )
 
+# Market regime from free public sources (extract_market.py, grammar v2).
+DERIBIT_DVOL_1D = RawDataset(
+    name="deribit_dvol_1d",
+    landing_dir=extract_market.DVOL_DIR,
+    table="raw.deribit_dvol_1d",
+    key_sql="(payload->>0)::bigint",  # the candle's start
+)
+DEFILLAMA_STABLECOINS_1D = RawDataset(
+    name="defillama_stablecoins_1d",
+    landing_dir=extract_market.STABLECOINS_DIR,
+    table="raw.defillama_stablecoins_1d",
+    key_sql="(payload->>'date')::bigint",
+)
+FRED_DAILY = RawDataset(
+    name="fred_daily",
+    landing_dir=extract_market.FRED_DIR,
+    table="raw.fred_daily",
+    key_sql="payload->>'observation_date'",
+)
+MARKET_REGIME = (DERIBIT_DVOL_1D, DEFILLAMA_STABLECOINS_1D, FRED_DAILY)
+
 # Loaded in this order.
 DATASETS = (
     *BASELINE_DATASETS,
@@ -210,4 +232,5 @@ DATASETS = (
     SPOT_ARCHIVE_KLINES_1D,
     UM_ARCHIVE_BOOK_DEPTH_1H,
     UM_API_PREMIUM_INDEX_1H,
+    *MARKET_REGIME,
 )

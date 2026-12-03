@@ -323,3 +323,14 @@ def test_rule_hash_is_its_definition() -> None:
     assert Rule.from_definition(json.loads(json.dumps(rule.definition()))) == rule
     assert rule.hash != replace(rule, horizon=7).hash
     assert len(grammar.rules()) == len(grammar.condition_sets()) * 2 * 4
+
+
+def test_a_gate_3_rule_without_validation_events_stays_out_of_the_prior() -> None:
+    silent = Rule((Condition("fb", 0.9), Condition("fc", 0.9)), "short", 1)
+    record = {
+        "hash": silent.hash, "name": silent.name, "text": silent.text,
+        "definition": silent.definition(), "passed": 2, "reason": None,
+        "val_events": 0, "val_days": 0, "val_mean": None, "val_p": 1.0,
+    }  # fmt: skip
+    outcome = engine.run(synthetic_panel(2), small_grammar(), {silent.hash: record}, FAST)
+    assert outcome.funnel["bh_family"] == outcome.prior["rules"] + 1  # type: ignore[index]

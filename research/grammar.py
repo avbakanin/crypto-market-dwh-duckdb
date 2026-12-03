@@ -10,6 +10,21 @@ features. Neighbouring levels (q05, q30, q70, q95) only serve the robustness gat
 A rule is identified by the hash of its definition. A new grammar version may add
 features or levels; the rules it shares with an older version keep their hash and are not
 counted or scored again (research/engine.py, the hypothesis ledger).
+
+Grammar v2 (2026-12-03) adds, every rule within the core universe (a filter, not a
+quantile: turnover rank <= 50 and >= 180 days of history):
+- classic factors as features: the day's cross-sectional ranks of the 7-day return
+  (reversal), the 60-day return (momentum), 30-day volatility (low volatility), 7-day
+  funding and premium (carry), the BTC beta (betting against beta), and the coin's own
+  60-day return (time-series momentum);
+- the market regime from public sources (int_market__regime_daily): BTC DVOL and its
+  7-day change, the stablecoin supply's 30-day change, VIX and its 7-day change, the
+  S&P 500's 30-day return, the 10Y yield's 30-day change, BTC realized volatility;
+- hedged sides: the trade plus the opposite BTCUSDT trade of beta_btc_30d (clipped to
+  [0, 3]; the forward test's hedge), which earn what the coin does beyond BTC: a short
+  that works in a rising market.
+Rules: the new features alone, factor x regime pairs (both on every side), and the new
+regime x the v1 contract features (long and short).
 """
 
 from __future__ import annotations
@@ -23,10 +38,12 @@ from itertools import combinations
 import numpy as np
 import pandas as pd
 
-GRAMMAR_VERSION = 1
+GRAMMAR_VERSION = 2
 THRESHOLD_METHOD = "pooled_history_before_month_v1"  # part of every rule's hash
 
 SIDES = ("long", "short")
+HEDGED_SIDES = ("long_hedged", "short_hedged")  # v2
+ALL_SIDES = SIDES + HEDGED_SIDES
 HORIZONS = (1, 3, 7, 14)
 SINGLE_LEVELS = (0.10, 0.20, 0.80, 0.90)
 PAIR_LEVELS = (0.20, 0.80)
@@ -53,6 +70,35 @@ FEATURES = (
     "market_funding_1d",
 )  # fmt: skip
 
+# Grammar v2.
+CORE = "core"  # a filter: 1.0 for members with turnover rank <= 50 and >= 180 days of history
+FILTERS = {CORE: "core universe"}
+CORE_MAX_RANK = 50
+CORE_MIN_HISTORY_DAYS = 180
+REGIME_V1 = (
+    "btc_close_to_sma50", "btc_ret_7d", "btc_ret_30d", "breadth_above_sma20",
+    "market_funding_1d",
+)  # fmt: skip
+CONTRACT_V1 = tuple(f for f in FEATURES if f not in REGIME_V1)
+FACTORS = (
+    "rank_ret_7d", "rank_ret_60d", "rank_rv_30d", "rank_funding_7d", "rank_premium_7d",
+    "rank_beta_btc_30d", "ret_60d",
+)  # fmt: skip
+REGIME_V2 = (
+    "dvol_btc", "dvol_btc_chg_7d", "stablecoins_chg_30d", "vix", "vix_chg_7d",
+    "spx_ret_30d", "dgs10_chg_30d", "btc_rv_30d",
+)  # fmt: skip
+# Per side: the label columns <name>_<h> of its net, MAE, MFE and round-trip cost
+# (research/engine.py reads them; hedged ones per unit of the coin's notional).
+SIDE_LABELS = {
+    "long": ("nl", "mael", "mfel", "cost"),
+    "short": ("ns", "maes", "mfes", "cost"),
+    "long_hedged": ("nlh", "maelh", "mfelh", "costh"),
+    "short_hedged": ("nsh", "maesh", "mfesh", "costh"),
+}
+HEDGE_SYMBOL = "BTCUSDT"
+HEDGE_MAX_BETA = 3.0
+
 
 @dataclass(frozen=True, order=True)
 class Condition:
@@ -64,8 +110,17 @@ class Condition:
         return self.q < 0.5
 
     @property
+    def is_filter(self) -> bool:
+        return self.feature in FILTERS
+
+    @property
     def text(self) -> str:
+        if self.is_filter:
+            return FILTERS[self.feature]
         return f"{self.feature} {'<' if self.below else '>'} q{round(self.q * 100):02d}"
+
+
+CORE_FILTER = Condition(CORE, 1.0)
 
 
 @dataclass(frozen=True)
@@ -86,6 +141,10 @@ class Rule:
     def hash(self) -> str:
         canonical = json.dumps(self.definition(), sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+    @property
+    def hedged(self) -> bool:
+        return self.side in HEDGED_SIDES
 
     @property
     def name(self) -> str:
@@ -127,12 +186,48 @@ def rules(
     ]
 
 
+def condition_sets_v2() -> list[tuple[tuple[Condition, ...], tuple[str, ...]]]:
+    """Grammar v2's condition sets, each with the sides it is tested on; every set ends with
+    the core filter."""
+    out: list[tuple[tuple[Condition, ...], tuple[str, ...]]] = []
+    for f in FACTORS + REGIME_V2:
+        out += [((Condition(f, q), CORE_FILTER), ALL_SIDES) for q in SINGLE_LEVELS]
+    for groups, sides in (
+        ((FACTORS, REGIME_V1 + REGIME_V2), ALL_SIDES),
+        ((REGIME_V2, CONTRACT_V1), SIDES),
+    ):
+        for a in groups[0]:
+            for b in groups[1]:
+                out += [
+                    ((Condition(a, qa), Condition(b, qb), CORE_FILTER), sides)
+                    for qa in PAIR_LEVELS
+                    for qb in PAIR_LEVELS
+                ]
+    return out
+
+
+def rules_v2(horizons: tuple[int, ...] = HORIZONS) -> list[Rule]:
+    return [
+        Rule(conditions, side, h)
+        for conditions, sides in condition_sets_v2()
+        for side in sides
+        for h in horizons
+    ]
+
+
+def grammar_rules() -> list[Rule]:
+    """The cumulative grammar: every rule of v1 and v2."""
+    return rules() + rules_v2()
+
+
 def neighbours(conditions: tuple[Condition, ...]) -> list[tuple[Condition, ...]]:
     """The condition with one leg moved to an adjacent level of its tail (the robustness
     gate's plateau check)."""
     low, high = LEVEL_GRID[:4], LEVEL_GRID[4:]
     out = []
     for i, c in enumerate(conditions):
+        if c.is_filter:
+            continue
         tail = low if c.below else high
         k = tail.index(c.q)
         for j in (k - 1, k + 1):
@@ -149,9 +244,13 @@ def mask(
     conditions: tuple[Condition, ...],
 ) -> np.ndarray:
     """Rows meeting every condition (a missing value or threshold meets none). `x` gives a
-    feature's values for the rows; month_index points each row to its month's thresholds."""
+    feature's values for the rows; month_index points each row to its month's thresholds.
+    A filter is met where its column is > 0."""
     hit = np.ones(len(month_index), dtype=bool)
     for c in conditions:
+        if c.is_filter:
+            hit &= x(c.feature) > 0
+            continue
         threshold = th.values[(c.feature, c.q)][month_index]
         values = x(c.feature)
         hit &= (values < threshold) if c.below else (values > threshold)
@@ -185,7 +284,9 @@ def thresholds(
     min_days: int = MIN_HISTORY_DAYS,
 ) -> Thresholds:
     """Point-in-time thresholds: for each month, the quantiles of every value of the feature
-    decided before the month began. `panel` is sorted by decision_date."""
+    decided before the month began (filters have none). `panel` is sorted by
+    decision_date."""
+    features = tuple(f for f in features if f not in FILTERS)
     dates = pd.to_datetime(panel["decision_date"])
     if not dates.is_monotonic_increasing:
         raise ValueError("panel must be sorted by decision_date")

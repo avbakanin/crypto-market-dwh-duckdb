@@ -1,0 +1,39 @@
+version: 2
+
+sources:
+  - name: market
+    description: >
+      Market-regime series from free public sources (ingestion/extract_market.py): RAW
+      journals as received, one row per record, plus lineage columns of the batch file.
+      Each record is extracted once (from the day after the watermark).
+    schema: raw
+    loader: ingestion/extract_market.py
+    tables:
+      - name: deribit_dvol_1d
+        description: >
+          Deribit DVOL index daily candles [start_ms, open, high, low, close] of BTC and ETH
+          (symbol), written once closed: the close is the value at the next midnight UTC.
+        config:
+          loaded_at_field: "epoch_ms((payload->>0)::bigint)::timestamptz + interval 1 day"
+          freshness:
+            warn_after: {count: 30, period: hour}
+            error_after: null
+      - name: defillama_stablecoins_1d
+        description: >
+          DefiLlama's stablecoin circulation per day (symbol ALL): {"date": seconds,
+          "totalCirculatingUSD": {peg: usd}, ...}; a day is written once it has ended.
+        config:
+          loaded_at_field: "to_timestamp((payload->>'date')::bigint) + interval 1 day"
+          freshness:
+            warn_after: {count: 54, period: hour}
+            error_after: null
+      - name: fred_daily
+        description: >
+          FRED observations (symbol = series: VIXCLS, DGS10, SP500), {"observation_date",
+          "value"} as text, empty on market holidays.
+        config:
+          loaded_at_field: "(payload->>'observation_date')::date::timestamptz + interval 1 day"
+          freshness:
+            # Weekends, US holidays and VIX published a day late: up to ~4 days.
+            warn_after: {count: 100, period: hour}
+            error_after: null

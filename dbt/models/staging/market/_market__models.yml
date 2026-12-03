@@ -1,0 +1,64 @@
+version: 2
+
+models:
+  - name: stg_market__deribit_dvol_1d
+    description: Deribit DVOL daily candles of BTC and ETH, one row per (currency, trade_date).
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [currency, trade_date]
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "open_time_ms % 86400000 = 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: >
+              low_dvol <= least(open_dvol, close_dvol)
+              and high_dvol >= greatest(open_dvol, close_dvol)
+              and close_dvol between 5 and 500
+          config:
+            severity: warn
+            store_failures_as: table
+            alias: dq_dvol_insane
+    columns:
+      - name: currency
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [BTC, ETH]
+      - name: close_dvol
+        data_tests: [not_null]
+
+  - name: stg_market__stablecoins_1d
+    description: Stablecoin circulation in USD per day (DefiLlama), every peg summed.
+    columns:
+      - name: trade_date
+        data_tests: [unique, not_null]
+      - name: stablecoins_usd
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= stablecoins_pegged_usd"
+
+  - name: stg_market__fred_daily
+    description: FRED observations with a value (VIXCLS, DGS10, SP500), one row per (series, day).
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [series_id, observation_date]
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: >
+              case series_id when 'VIXCLS' then value between 5 and 150
+              when 'DGS10' then value between -2 and 25 else value > 0 end
+          config:
+            severity: warn
+            store_failures_as: table
+            alias: dq_fred_insane
+    columns:
+      - name: series_id
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [VIXCLS, DGS10, SP500]

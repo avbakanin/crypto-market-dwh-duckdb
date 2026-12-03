@@ -282,17 +282,14 @@ def outcomes(entries: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFrame:
     merged = out.merge(labels, on=["decision_date", "symbol"], how="left")
     side = merged["side"].to_numpy()
     horizon = merged["horizon"].to_numpy()
-    for name, (long_column, short_column) in {
-        "net": ("nl", "ns"),
-        "mae": ("mael", "maes"),
-        "mfe": ("mfel", "mfes"),
-    }.items():
+    for k, name in enumerate(("net", "mae", "mfe")):
         values = np.full(len(merged), np.nan)
         for h in np.unique(horizon):
-            for side_name, column in (("long", long_column), ("short", short_column)):
+            for side_name, columns in grammar.SIDE_LABELS.items():
+                column = f"{columns[k]}_{int(h)}"
                 pick = (horizon == h) & (side == side_name)
-                if f"{column}_{int(h)}" in merged:
-                    values[pick] = merged[f"{column}_{int(h)}"].to_numpy(dtype=float)[pick]
+                if column in merged:
+                    values[pick] = merged[column].to_numpy(dtype=float)[pick]
         out[name] = values
     out["closed"] = ~np.isnan(out["net"].to_numpy(dtype=float))
     return out
@@ -416,11 +413,24 @@ def todays_entries(features: pd.DataFrame, rules: list[Rule], day: date) -> list
 
     symbols = today["symbol"].to_numpy()
     ranks = today["turnover_rank"].to_numpy()
+    # Hedged sides: BTCUSDT x the beta of the decision day (research.engine.hedge_ratio);
+    # BTCUSDT itself and members without a beta have no hedged trade.
+    ratio = hedgeable = np.zeros(0)
+    if any(rule.hedged for rule in rules):
+        ratio = np.clip(x("beta_btc_30d"), 0.0, grammar.HEDGE_MAX_BETA)
+        hedgeable = ~np.isnan(ratio) & (symbols != grammar.HEDGE_SYMBOL)
     out = []
     for rule in rules:
-        hit = np.flatnonzero(grammar.mask(th, month_index, x, rule.conditions))
-        hit = hit[np.argsort(ranks[hit], kind="stable")]
-        out.append([{"symbol": str(symbols[i]), "turnover_rank": int(ranks[i])} for i in hit])
+        hit = grammar.mask(th, month_index, x, rule.conditions)
+        if rule.hedged:
+            hit &= hedgeable
+        rows = np.flatnonzero(hit)
+        rows = rows[np.argsort(ranks[rows], kind="stable")]
+        entries = [{"symbol": str(symbols[i]), "turnover_rank": int(ranks[i])} for i in rows]
+        if rule.hedged:
+            for entry, i in zip(entries, rows, strict=True):
+                entry["hedge_ratio"] = round(float(ratio[i]), 4)
+        out.append(entries)
     return out
 
 
@@ -509,7 +519,10 @@ def entry_line(entry: dict, depth: dict[str, float]) -> str:
     else:
         size = side_depth * SLIPPAGE_LIMIT_BPS / DEPTH_SLIPPAGE_BPS
         book = f"depth ±1 % {money(side_depth)}, <= {money(size)} at {SLIPPAGE_LIMIT_BPS} bps"
-    return f"{entry['symbol']} (#{entry['turnover_rank']}, {book})"
+    hedge = ""
+    if "hedge_ratio" in entry:
+        hedge = f", hedge {grammar.HEDGE_SYMBOL} x{entry['hedge_ratio']:.2f} of its notional"
+    return f"{entry['symbol']} (#{entry['turnover_rank']}, {book}{hedge})"
 
 
 def is_market_timing(history: dict) -> bool:
@@ -535,9 +548,18 @@ def alternatives_line(comparison: dict) -> str:
     )
 
 
+def side_text(side: str) -> str:
+    """LONG, SHORT, or the hedged pair: SHORT + LONG BTCUSDT."""
+    if side not in grammar.HEDGED_SIDES:
+        return side.upper()
+    own = side.removesuffix("_hedged")
+    other = "short" if own == "long" else "long"
+    return f"{own.upper()} + {other.upper()} {grammar.HEDGE_SYMBOL} (beta)"
+
+
 def rule_block(registration: dict, logged: dict, state: State, depth: dict[str, float]) -> str:
     history, post = registration["history"], state.posterior
-    side = registration["definition"]["side"].upper()
+    side = side_text(registration["definition"]["side"])
     entries = logged["entries"]
     if logged.get("instrument"):
         label, coins_history = instrument_label(logged["instrument"]), registration["coins"]

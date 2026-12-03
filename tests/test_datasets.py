@@ -30,6 +30,9 @@ def test_datasets_are_loaded_klines_first() -> None:
         "spot_archive_klines_1d",
         "um_archive_book_depth_1h",
         "um_api_premium_index_1h",
+        "deribit_dvol_1d",
+        "defillama_stablecoins_1d",
+        "fred_daily",
     ]
 
 
@@ -73,4 +76,7 @@ def test_landing_zones_keep_their_directories() -> None:
         "spot_archive_klines_1d": "archive_spot_klines_1d",
         "um_archive_book_depth_1h": "archive_um_book_depth_1h",
         "um_api_premium_index_1h": "um_api_premium_index_1h",
+        "deribit_dvol_1d": "deribit_dvol_1d",
+        "defillama_stablecoins_1d": "defillama_stablecoins_1d",
+        "fred_daily": "fred_daily",
     }

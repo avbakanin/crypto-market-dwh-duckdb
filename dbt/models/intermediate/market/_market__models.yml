@@ -1,0 +1,90 @@
+version: 2
+
+models:
+  - name: int_market__regime_daily
+    description: >
+      Market regime per decision day from public sources (grammar v2): BTC DVOL (D-1) and
+      its 7-day change, stablecoin circulation (D-2) and its 30-day change, VIX and its
+      7-day change, S&P 500 30-day return and the 10Y yield's 30-day change (FRED, three
+      business days back), BTC realized volatility (D-1). NULL where a source has no value
+      (DVOL before 2021-04, S&P 500 on FRED from 2016-12).
+    columns:
+      - name: decision_date
+        data_tests: [unique, not_null]
+      - name: dvol_btc
+        data_tests:
+          # Warn: a missing DVOL day after its launch is a gap in the source or the extract.
+          - not_null:
+              config:
+                where: "decision_date >= '2021-04-01'"
+                severity: warn
+                store_failures_as: table
+                alias: dq_regime_dvol_missing
+      - name: vix
+        data_tests:
+          - not_null:
+              config:
+                where: "decision_date >= '2020-01-01'"
+                severity: warn
+                store_failures_as: table
+                alias: dq_regime_vix_missing
+      - name: stablecoins_usd
+        data_tests:
+          - not_null:
+              config:
+                where: "decision_date >= '2020-01-01'"
+                severity: warn
+                store_failures_as: table
+                alias: dq_regime_stablecoins_missing
+
+unit_tests:
+  - name: regime_reads_only_what_the_run_has
+    description: >
+      Decision day Thursday 2026-12-03: DVOL of 12-02 (and 11-25), stablecoins of 12-01
+      (and 11-01), FRED as of Monday 11-30 (VIX of Friday 11-27 when Monday is missing,
+      7 days before: 11-23; S&P 500 30 days before 11-30: as of 10-31 -> 10-30). Rows after
+      every cutoff (DVOL 12-03, stablecoins 12-02, FRED 12-01 .. 12-02) change nothing.
+    model: int_market__regime_daily
+    given:
+      - input: ref('int_um__universe_daily')
+        rows:
+          - {universe_date: 2026-12-03, symbol: BTCUSDT}
+      - input: ref('stg_market__deribit_dvol_1d')
+        rows:
+          - {currency: BTC, trade_date: 2026-11-25, close_dvol: 40.0}
+          - {currency: BTC, trade_date: 2026-12-02, close_dvol: 50.0}
+          - {currency: BTC, trade_date: 2026-12-03, close_dvol: 99.0}
+          - {currency: ETH, trade_date: 2026-12-02, close_dvol: 77.0}
+      - input: ref('stg_market__stablecoins_1d')
+        rows:
+          - {trade_date: 2026-11-01, stablecoins_usd: 200.0}
+          - {trade_date: 2026-12-01, stablecoins_usd: 250.0}
+          - {trade_date: 2026-12-02, stablecoins_usd: 999.0}
+      - input: ref('stg_market__fred_daily')
+        rows:
+          - {series_id: VIXCLS, observation_date: 2026-11-20, value: 30.0}
+          - {series_id: VIXCLS, observation_date: 2026-11-23, value: 16.0}
+          - {series_id: VIXCLS, observation_date: 2026-11-27, value: 20.0}
+          - {series_id: VIXCLS, observation_date: 2026-12-01, value: 90.0}
+          - {series_id: SP500, observation_date: 2026-10-30, value: 100.0}
+          - {series_id: SP500, observation_date: 2026-11-30, value: 125.0}
+          - {series_id: SP500, observation_date: 2026-12-02, value: 999.0}
+          - {series_id: DGS10, observation_date: 2026-10-01, value: 4.0}
+          - {series_id: DGS10, observation_date: 2026-11-30, value: 5.0}
+      - input: ref('int_um__features_daily')
+        rows:
+          - {decision_date: 2026-12-03, symbol: BTCUSDT, rv_30d: 0.03}
+          - {decision_date: 2026-12-03, symbol: ETHUSDT, rv_30d: 0.05}
+    expect:
+      rows:
+        - decision_date: 2026-12-03
+          dvol_btc: 50.0
+          dvol_btc_chg_7d: 0.25
+          stablecoins_usd: 250.0
+          stablecoins_chg_30d: 0.25
+          vix: 20.0
+          vix_chg_7d: 0.25
+          spx_ret_30d: 0.25
+          dgs10: 5.0
+          dgs10_chg_30d: null
+          btc_rv_30d: 0.03
