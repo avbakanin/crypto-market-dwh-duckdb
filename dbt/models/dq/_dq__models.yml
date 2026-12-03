@@ -62,9 +62,12 @@ models:
     description: >
       Archive funding steps that differ from both neighbouring intervals, classified as
       interval_change (the interval changes and the step is shorter than the longer of
-      the two: moving onto the new grid, expected) or missed_settlement (a longer step:
-      a skipped settlement or missing data). Only missed settlements warn
-      (assert_um_funding_follows_interval), so a new interval change does not raise the
+      the two: moving onto the new grid), exchange_skip (a skipped hour is skipped by most
+      contracts whose grid has it and none is settled by most: Binance did not settle
+      it), listing_gap (no daily bar with a trade on any whole day inside the step: not
+      trading) or missed_settlement
+      (anything else: a skipped settlement or missing data). Only missed settlements warn
+      (assert_um_funding_follows_interval), so a new expected step does not raise the
       "DQ warnings grew" alert.
     columns:
       - name: step_kind
@@ -72,4 +75,4 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: [interval_change, missed_settlement]
+                values: [interval_change, exchange_skip, listing_gap, missed_settlement]

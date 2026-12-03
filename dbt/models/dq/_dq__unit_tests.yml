@@ -81,7 +81,10 @@ unit_tests:
     description: >
       Regular steps (the interval, or the next one's) are not listed. A step shorter than
       the longer interval while the interval changes is a move onto the new grid; a
-      longer step is a missed settlement, also across an interval change.
+      longer step is a missed settlement, also across an interval change, unless the
+      contract has no daily bar with a trade on any whole day inside it (a listing gap;
+      flat bars with no trades do not count). A short miss with fewer than
+      skip_min_peers peers is not an exchange skip.
     model: dq_um_funding_irregular_steps
     given:
       - input: ref('stg_binance__um_archive_funding_rate')
@@ -91,13 +94,101 @@ unit_tests:
           - {contract_symbol: A, funding_hour: "2026-01-01 08:00:00+00:00", interval_hours: 4}
           - {contract_symbol: A, funding_hour: "2026-01-01 12:00:00+00:00", interval_hours: 4}
           - {contract_symbol: A, funding_hour: "2026-01-01 20:00:00+00:00", interval_hours: 4}
-          # B: 1 h -> 4 h after 3 h (grid move), then 4 h -> 8 h after a month (missing data)
+          # B: 1 h -> 4 h after 3 h (grid move), then 4 h -> 8 h after a month with a bar
           - {contract_symbol: B, funding_hour: "2026-01-01 00:00:00+00:00", interval_hours: 1}
           - {contract_symbol: B, funding_hour: "2026-01-01 01:00:00+00:00", interval_hours: 1}
           - {contract_symbol: B, funding_hour: "2026-01-01 04:00:00+00:00", interval_hours: 4}
           - {contract_symbol: B, funding_hour: "2026-02-01 00:00:00+00:00", interval_hours: 8}
+          # L: two months with flat bars only (delisted, relisted); M: the same gap, one trade
+          - {contract_symbol: L, funding_hour: "2026-01-01 00:00:00+00:00", interval_hours: 8}
+          - {contract_symbol: L, funding_hour: "2026-03-01 00:00:00+00:00", interval_hours: 8}
+          - {contract_symbol: M, funding_hour: "2026-01-01 00:00:00+00:00", interval_hours: 8}
+          - {contract_symbol: M, funding_hour: "2026-03-01 00:00:00+00:00", interval_hours: 8}
+          # N: a gap of exactly one whole day (01-02) without a bar is a listing gap too
+          - {contract_symbol: N, funding_hour: "2026-01-01 16:00:00+00:00", interval_hours: 8}
+          - {contract_symbol: N, funding_hour: "2026-01-03 00:00:00+00:00", interval_hours: 8}
+      - input: ref('int_um__daily_bars')
+        rows:
+          - {symbol: B, trade_date: 2026-01-15, trade_count: 10}
+          - {symbol: L, trade_date: 2026-01-01, trade_count: 10}
+          - {symbol: L, trade_date: 2026-01-02, trade_count: 0}
+          - {symbol: L, trade_date: 2026-02-28, trade_count: 0}
+          - {symbol: L, trade_date: 2026-03-01, trade_count: 10}
+          - {symbol: M, trade_date: 2026-02-10, trade_count: 1}
+          - {symbol: N, trade_date: 2026-01-01, trade_count: 10}
+          - {symbol: N, trade_date: 2026-01-03, trade_count: 10}
     expect:
       rows:
         - {contract_symbol: A, funding_hour: "2026-01-01 12:00:00+00:00", step_hours: 8, step_kind: missed_settlement}
         - {contract_symbol: B, funding_hour: "2026-01-01 01:00:00+00:00", step_hours: 3, step_kind: interval_change}
         - {contract_symbol: B, funding_hour: "2026-01-01 04:00:00+00:00", step_hours: 740, step_kind: missed_settlement}
+        - {contract_symbol: L, funding_hour: "2026-01-01 00:00:00+00:00", step_hours: 1416, step_kind: listing_gap}
+        - {contract_symbol: M, funding_hour: "2026-01-01 00:00:00+00:00", step_hours: 1416, step_kind: missed_settlement}
+        - {contract_symbol: N, funding_hour: "2026-01-01 16:00:00+00:00", step_hours: 32, step_kind: listing_gap}
+
+  - name: dq_um_funding_irregular_steps_exchange_skip_threshold
+    description: >
+      Six 4-hour contracts and two 1-hour ones. 04:00: 3 of 7 peers settle (the 4-hour
+      ones and H, whose grid has the hour): skipped by the exchange. 12:00: 3 of 6 settle,
+      share 0.5: skipped too (the threshold is inclusive). 20:00: 4 of 6 settle: the two
+      that skip it missed a settlement. H skips 01-04: 01-03 have fewer than five peers
+      (unknown), 04 is an exchange skip, so the step is one. H2 skips only 02, whose two
+      peers are too few: a missed settlement.
+    model: dq_um_funding_irregular_steps
+    given:
+      - input: ref('stg_binance__um_archive_funding_rate')
+        rows:
+          - {contract_symbol: S1, funding_hour: "2026-06-24 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S1, funding_hour: "2026-06-24 08:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S1, funding_hour: "2026-06-24 16:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S1, funding_hour: "2026-06-24 20:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S1, funding_hour: "2026-06-25 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S2, funding_hour: "2026-06-24 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S2, funding_hour: "2026-06-24 08:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S2, funding_hour: "2026-06-24 12:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S2, funding_hour: "2026-06-24 16:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S2, funding_hour: "2026-06-25 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S3, funding_hour: "2026-06-24 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S3, funding_hour: "2026-06-24 08:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S3, funding_hour: "2026-06-24 12:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S3, funding_hour: "2026-06-24 16:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S3, funding_hour: "2026-06-24 20:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S3, funding_hour: "2026-06-25 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S4, funding_hour: "2026-06-24 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S4, funding_hour: "2026-06-24 04:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S4, funding_hour: "2026-06-24 08:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S4, funding_hour: "2026-06-24 16:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S4, funding_hour: "2026-06-24 20:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S4, funding_hour: "2026-06-25 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S5, funding_hour: "2026-06-24 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S5, funding_hour: "2026-06-24 04:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S5, funding_hour: "2026-06-24 08:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S5, funding_hour: "2026-06-24 16:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S5, funding_hour: "2026-06-24 20:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S5, funding_hour: "2026-06-25 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S6, funding_hour: "2026-06-24 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S6, funding_hour: "2026-06-24 04:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S6, funding_hour: "2026-06-24 08:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S6, funding_hour: "2026-06-24 12:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S6, funding_hour: "2026-06-24 16:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: S6, funding_hour: "2026-06-25 00:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: H, funding_hour: "2026-06-24 00:00:00+00:00", interval_hours: 1}
+          - {contract_symbol: H, funding_hour: "2026-06-24 05:00:00+00:00", interval_hours: 1}
+          - {contract_symbol: H, funding_hour: "2026-06-24 06:00:00+00:00", interval_hours: 1}
+          - {contract_symbol: H2, funding_hour: "2026-06-24 00:00:00+00:00", interval_hours: 1}
+          - {contract_symbol: H2, funding_hour: "2026-06-24 01:00:00+00:00", interval_hours: 1}
+          - {contract_symbol: H2, funding_hour: "2026-06-24 03:00:00+00:00", interval_hours: 1}
+      - input: ref('int_um__daily_bars')
+        rows: []
+    expect:
+      rows:
+        - {contract_symbol: S1, funding_hour: "2026-06-24 00:00:00+00:00", step_kind: exchange_skip}
+        - {contract_symbol: S1, funding_hour: "2026-06-24 08:00:00+00:00", step_kind: exchange_skip}
+        - {contract_symbol: S2, funding_hour: "2026-06-24 00:00:00+00:00", step_kind: exchange_skip}
+        - {contract_symbol: S2, funding_hour: "2026-06-24 16:00:00+00:00", step_kind: missed_settlement}
+        - {contract_symbol: S3, funding_hour: "2026-06-24 00:00:00+00:00", step_kind: exchange_skip}
+        - {contract_symbol: S4, funding_hour: "2026-06-24 08:00:00+00:00", step_kind: exchange_skip}
+        - {contract_symbol: S5, funding_hour: "2026-06-24 08:00:00+00:00", step_kind: exchange_skip}
+        - {contract_symbol: S6, funding_hour: "2026-06-24 16:00:00+00:00", step_kind: missed_settlement}
+        - {contract_symbol: H, funding_hour: "2026-06-24 00:00:00+00:00", step_kind: exchange_skip}
+        - {contract_symbol: H2, funding_hour: "2026-06-24 01:00:00+00:00", step_kind: missed_settlement}
