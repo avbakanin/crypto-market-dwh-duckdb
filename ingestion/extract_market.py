@@ -201,8 +201,9 @@ def extract_all(client: HttpClient, now_ms: int) -> list[Path]:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_extract_args("Extract market-regime series (DVOL, stablecoins, FRED).", argv)
     now_ms = int(time.time() * 1000)
+    # requests' own User-Agent: FRED holds a request with another one (even a browser's)
+    # until it times out (source note 148).
     with requests.Session() as session:
-        session.headers["User-Agent"] = "crypto-market-dwh-duckdb/1.0"
         written = extract_all(HttpClient(session), now_ms)
     return exit_code(written[0] if written else None, args.nothing_new_exit_code)
 
