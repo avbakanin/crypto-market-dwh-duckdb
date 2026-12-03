@@ -406,6 +406,40 @@ def test_state_moves_on_only_after_the_message_is_sent(target, monkeypatch) -> N
     assert variable.value == {"log_volume_zscore": 24}
 
 
+def model_result(name: str, seconds: float) -> dict:
+    return {"status": "success", "unique_id": f"model.crypto_market_dwh.{name}",
+            "execution_time": seconds, "failures": None, "message": "OK"}  # fmt: skip
+
+
+def build_of(seconds: float) -> dict:
+    models = [model_result(f"m{i}", float(i)) for i in range(1, 8)]
+    test = make_result("pass", "unique_m7", execution_time=999.0)  # not a model
+    return run_results(*models, test) | {"elapsed_time": seconds}
+
+
+def test_a_build_over_15_minutes_is_sent_with_its_slowest_models(target, sent) -> None:
+    write(target, "run_results.json", build_of(15 * 60 + 30))
+    callbacks.BuildDurationNotifier().notify({"ti": fake_ti()})
+    assert sent == [
+        "⚠️ crypto_pipeline: dbt build took 15.5 min (warning above 15, the task's limit is 20)\n"
+        "run scheduled__2026-11-22T15:07:00+00:00, dbt_build\n"
+        "slowest models:\n  m7 7 s\n  m6 6 s\n  m5 5 s\n  m4 4 s\n  m3 3 s"
+    ]
+
+
+def test_a_build_of_15_minutes_or_less_sends_nothing(target, sent) -> None:
+    write(target, "run_results.json", build_of(15 * 60))
+    callbacks.BuildDurationNotifier().notify({"ti": fake_ti()})
+    assert sent == []
+
+
+def test_no_fresh_run_results_no_duration_check(target, sent) -> None:
+    stale = build_of(3600) | {"metadata": {"generated_at": "2026-11-21T00:00:00Z"}}
+    write(target, "run_results.json", stale)
+    callbacks.BuildDurationNotifier().notify({"ti": fake_ti()})
+    assert sent == []
+
+
 def test_heartbeat_pings_the_configured_url(monkeypatch: pytest.MonkeyPatch) -> None:
     pinged: list[str] = []
     monkeypatch.setattr(callbacks, "ping", pinged.append)

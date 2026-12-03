@@ -126,3 +126,13 @@ def warning_changes(
     grown = sorted(name for name, n in current.items() if n > previous.get(name, 0))
     resolved = sorted(name for name in previous if name not in current)
     return grown, resolved
+
+
+def slowest_models(artifact: Artifact, count: int = 5) -> list[tuple[str, float]]:
+    """The models that ran longest: (name, seconds), slowest first."""
+    models = [
+        (node_name(str(r.get("unique_id", "?"))), float(r.get("execution_time") or 0))
+        for r in artifact.get("results", [])
+        if str(r.get("unique_id", "")).startswith("model.")
+    ]
+    return sorted(models, key=lambda m: m[1], reverse=True)[:count]

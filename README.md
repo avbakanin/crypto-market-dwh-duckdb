@@ -50,7 +50,7 @@ flowchart LR
     end
     subgraph alerts["Alerts"]
         direction TB
-        tg["Telegram<br/>failures, warn digest"]
+        tg["Telegram<br/>failures, warn digest, slow build"]
         hc["healthchecks.io<br/>heartbeat"]
     end
     api --> dag
@@ -193,9 +193,10 @@ with Airflow's own interpreter.
   input) and `python -m analysis.compare_export` (the marts row by row against an export of
   the original on the same input).
 - **Determinism:** two full `dbt build` runs on the same RAW give equal fingerprints (row
-  count and row hashes) for every table except the two append-only DQ journals
-  (`dq.dbt_node_results`, `dq.dq_check_results`), which gain one build's rows (source
-  note 127).
+  count and row hashes) for every table except the append-only DQ journals
+  (`dq.dbt_node_results`, `dq.dq_check_results`, `dq.dbt_invocations`: duration and
+  slowest models of each dbt call), which gain one build's rows (source note 127). A
+  build over 15 minutes sends a ⚠️ with its slowest models.
 
 ## Repository
 

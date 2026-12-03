@@ -43,7 +43,54 @@ create table if not exists {{ dq_log_relation() }} (
     _logged_at timestamptz not null
 );
 comment on table {{ dq_log_relation() }} is
-    'dbt results per node and invocation, appended by the on-run-end hook'
+    'dbt results per node and invocation, appended by the on-run-end hook';
+create table if not exists {{ dq_invocations_relation() }} (
+    invocation_id varchar not null,
+    run_started_at timestamptz not null,
+    dbt_command varchar not null,
+    invocation_command varchar,
+    elapsed_s decimal(38, 3) not null,
+    nodes integer not null,
+    models integer not null,
+    top_models varchar,
+    _logged_at timestamptz not null
+);
+comment on table {{ dq_invocations_relation() }} is
+    'dbt invocations: duration and slowest models, appended by the on-run-end hook'
+{% endmacro %}
+
+
+{#
+  One row per invocation: how long it ran (from its start, parsing included, to the end
+  hook) and its five slowest models, the run_results.json of the call in short: the
+  growth of a build towards the 20 minutes of its task shows here first.
+#}
+{% macro dq_invocations_relation() %}
+    {{ return(api.Relation.create(
+        database=target.database, schema='dq', identifier='dbt_invocations')) }}
+{% endmacro %}
+
+
+{% macro dq_top_models(results, count=5) %}
+    {% set models = results | selectattr('node.resource_type', 'equalto', 'model')
+        | sort(attribute='execution_time', reverse=true) | list %}
+    {% set parts = [] %}
+    {% for result in models[:count] %}
+        {% do parts.append(result.node.name ~ ' ' ~ '%.1f' | format(result.execution_time) ~ 's') %}
+    {% endfor %}
+    {{ return(parts | join(', ') if parts else none) }}
+{% endmacro %}
+
+
+{% macro dq_invocation_insert_sql() %}
+insert into {{ dq_invocations_relation() }}
+select
+    ?,
+    strptime(? || ' +0000', '%Y-%m-%d %H:%M:%S.%f %z') as started,
+    ?, ?,
+    round(epoch(current_timestamp) - epoch(started), 3),
+    ?, ?, ?,
+    current_timestamp
 {% endmacro %}
 
 
@@ -155,6 +202,16 @@ from (values
             {% do adapter.add_query(
                 dq_log_insert_sql(chunk | length), bindings=bindings, abridge_sql_log=True) %}
         {% endfor %}
+        {% set models = results | selectattr('node.resource_type', 'equalto', 'model') | list %}
+        {% do adapter.add_query(dq_invocation_insert_sql(), bindings=[
+            invocation_id,
+            run_started_at.strftime('%Y-%m-%d %H:%M:%S.%f'),
+            flags.WHICH ~ '',
+            flags.INVOCATION_COMMAND ~ '' if flags.INVOCATION_COMMAND else none,
+            results | length,
+            models | length,
+            dq_top_models(results),
+        ], abridge_sql_log=True) %}
         {% do adapter.commit() %}
     {% endif %}
 {% endmacro %}

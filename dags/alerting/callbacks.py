@@ -31,6 +31,10 @@ LOG_WAIT_ATTEMPTS = 5
 LOG_WAIT_S = 0.2
 WARNING_STATE_VARIABLE = "crypto_pipeline_dq_warnings"
 HEARTBEAT_URL_VAR = "PIPELINE_HEARTBEAT_URL"
+# dbt build: a warning above this, well before the task's execution_timeout (the DAG's
+# default, 20 minutes) fails it.
+BUILD_WARN_MINUTES = 15
+BUILD_LIMIT_MINUTES = 20
 
 _OUTPUT_LOGGER = "SubprocessHook"
 _COMMAND_EXITED = "Command exited with return code"
@@ -200,6 +204,37 @@ def warning_digest_text(
     return "\n".join(lines)
 
 
+class BuildDurationNotifier(BaseNotifier):
+    """After a successful build: a message when it ran longer than BUILD_WARN_MINUTES,
+    with its slowest models, before it reaches the task's limit (a timeout fails it)."""
+
+    def notify(self, context: Context) -> None:
+        ti = context["ti"]
+        artifacts = dbt_artifacts.read_fresh_artifacts(dbt_artifacts.DBT_TARGET, ti.start_date)
+        run_results = artifacts.get(dbt_artifacts.RUN_RESULTS)
+        if run_results is None:
+            self.log.warning("No run_results.json from this task: no build duration check")
+            return
+        text = build_duration_text(ti, run_results)
+        if text is not None:
+            send_telegram(text)
+
+
+def build_duration_text(ti: Any, run_results: dbt_artifacts.Artifact) -> str | None:
+    elapsed = float(run_results.get("elapsed_time") or 0)
+    if elapsed <= BUILD_WARN_MINUTES * 60:
+        return None
+    lines = [
+        f"⚠️ {ti.dag_id}: dbt build took {elapsed / 60:.1f} min "
+        f"(warning above {BUILD_WARN_MINUTES}, the task's limit is {BUILD_LIMIT_MINUTES})",
+        f"run {ti.run_id}, {ti.task_id}",
+        "slowest models:",
+    ]
+    slowest = dbt_artifacts.slowest_models(run_results)
+    lines += [f"  {name} {seconds:.0f} s" for name, seconds in slowest]
+    return "\n".join(lines)
+
+
 class HeartbeatNotifier(BaseNotifier):
     """Pings the outside watchdog: it alerts when the pings stop (machine off, Docker
     down, scheduler stuck, runs failing), which nothing inside the stack can notice."""
@@ -214,4 +249,5 @@ class HeartbeatNotifier(BaseNotifier):
 task_failure_alert = TelegramNotifier(task_failure_text)
 run_failure_alert = TelegramNotifier(run_failure_text)
 warning_digest = WarningDigestNotifier()
+build_duration_alert = BuildDurationNotifier()
 heartbeat = HeartbeatNotifier()

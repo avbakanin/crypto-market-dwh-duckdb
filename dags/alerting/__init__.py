@@ -1,5 +1,6 @@
 """Alerts of the pipeline DAG: Telegram messages when a task fails for good or the run
-times out, and when a warn-level DQ check finds more rows than in the previous build; a
+times out, when a warn-level DQ check finds more rows than in the previous build and
+when a build runs longer than 15 minutes; a
 heartbeat ping to an outside watchdog after every successful run.
 
 * dbt_artifacts: what a dbt call reports in its own artifacts (pure, no Airflow).

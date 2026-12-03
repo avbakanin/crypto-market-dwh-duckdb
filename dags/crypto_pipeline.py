@@ -52,7 +52,13 @@ from typing import Any
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG, TriggerRule
 
-from alerting.callbacks import heartbeat, run_failure_alert, task_failure_alert, warning_digest
+from alerting.callbacks import (
+    build_duration_alert,
+    heartbeat,
+    run_failure_alert,
+    task_failure_alert,
+    warning_digest,
+)
 
 PROJECT_HOME = "/opt/project"
 # The project's own venv, not Airflow's: see the Dockerfile.
@@ -139,7 +145,10 @@ with DAG(
     source_freshness = project_task(
         "source_freshness", "dbt source freshness --select source:binance"
     )
-    dbt_build = project_task("dbt_build", "dbt build", on_success_callback=warning_digest)
+    # After a successful build: warn-level checks that grew, and a build near its limit.
+    dbt_build = project_task(
+        "dbt_build", "dbt build", on_success_callback=[warning_digest, build_duration_alert]
+    )
     dq_log = project_task("dq_log", "dbt test --select tag:dq_log")
     # Every try writes a new export directory, and an incomplete one is never read and is
     # pruned later: one retry is safe.
