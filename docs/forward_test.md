@@ -65,7 +65,8 @@ and every candidate rule. The message gets one `📊 MONITOR` line; an alert goe
 separate `🚨 MONITOR` message only when it appears, and a `✅` one when it clears
 (`data/signals/monitor/state.json`). The numbers are in `data/signals/monitor/status.json`,
 `mart_monitor_{subjects,drift,alerts}` and the dashboard's Monitor tab. A failing monitor
-puts its error in the line; the message still goes out.
+puts its error in the line; the message still goes out, followed by a separate
+`❌ crypto_pipeline: screener - MONITOR failed` alert (the task itself succeeds).
 
 | Check | Measured | Alert |
 |---|---|---|

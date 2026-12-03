@@ -19,6 +19,7 @@ takes as it is, to see what followed it in the past.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import traceback
 from collections.abc import Callable, Sequence
@@ -184,24 +185,37 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
         notify.send(text)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     out.write_text(text + "\n", encoding="utf-8", newline="\n")
-    if report is not None and report.messages is not None:
+    if report is not None:
         for alert in report.messages:
             print(alert)
             if not args.no_telegram:
                 from signals import notify
 
                 notify.send(alert)
-        from signals import monitor
+        if report.state is not None:
+            from signals import monitor
 
-        monitor.save_state(args.signals_dir, report.state)
+            monitor.save_state(args.signals_dir, report.state)
     return 0
 
 
 @dataclass
 class MonitorLine:
     line: str
-    messages: list[str] | None  # None: the monitor failed, its alert state stays
-    state: dict
+    messages: list[str]  # sent after the morning message
+    state: dict | None  # None: the monitor failed, its alert state stays
+
+
+def monitor_failure_alert(failure: str) -> str:
+    """The ❌ of the DAG's failure alerts (dags/alerting/callbacks.py): the task itself
+    succeeds (the morning message is out), so no task callback reports the monitor."""
+    lines = ["❌ crypto_pipeline: screener - MONITOR failed"]
+    run_id = os.environ.get("AIRFLOW_CTX_DAG_RUN_ID")
+    if run_id:
+        lines.append(f"run {run_id}")
+    lines.append(failure)
+    lines.append("the morning message went out without it; the alert state is kept")
+    return "\n".join(lines)
 
 
 def monitor_report(args: argparse.Namespace, now: datetime) -> MonitorLine | None:
@@ -216,7 +230,8 @@ def monitor_report(args: argparse.Namespace, now: datetime) -> MonitorLine | Non
         report = monitor.daily(args.warehouse, now, args.signals_dir, args.candidates_dir)
     except Exception as error:  # reported in the message, not swallowed
         traceback.print_exc()
-        return MonitorLine(f"📊 MONITOR failed: {type(error).__name__}: {error}", None, {})
+        failure = f"{type(error).__name__}: {error}"
+        return MonitorLine(f"📊 MONITOR failed: {failure}", [monitor_failure_alert(failure)], None)
     return MonitorLine(report.line, report.messages, report.state)
 
 

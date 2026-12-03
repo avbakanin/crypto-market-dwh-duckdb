@@ -341,7 +341,17 @@ def test_a_failing_monitor_is_reported_and_keeps_its_state(
         raise RuntimeError("warehouse is busy")
 
     monkeypatch.setattr(monitor, "daily", broken)
+    monkeypatch.setenv("AIRFLOW_CTX_DAG_RUN_ID", "scheduled__2026-12-04T00:07:00+00:00")
     assert screener.main(args, clock=lambda: NOW) == 0
-    assert len(sent) == 1
+    assert len(sent) == 2  # the morning message first, then the alert
     assert sent[0].startswith("📊 MONITOR failed: RuntimeError: warehouse is busy\n\n🔎")
+    assert sent[1] == (
+        "❌ crypto_pipeline: screener - MONITOR failed\n"
+        "run scheduled__2026-12-04T00:07:00+00:00\n"
+        "RuntimeError: warehouse is busy\n"
+        "the morning message went out without it; the alert state is kept"
+    )
     assert not (tmp_path / "signals" / "monitor" / "state.json").exists()
+    # The message is sent once: a second run the same day sends neither again.
+    assert screener.main([*args, "--nothing-new-exit-code", "99"], clock=lambda: NOW) == 99
+    assert len(sent) == 2
