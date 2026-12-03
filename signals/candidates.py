@@ -257,6 +257,7 @@ def logged_entries(documents: Iterable[dict]) -> pd.DataFrame:
             "horizon": rule["horizon_days"],
             "p_edge": rule["p_edge"],
             "p_hit": rule["p_hit"],
+            "expected_net": rule.get("expected_net", np.nan),  # logged since 2026-12-03
             **entry,
         }
         for doc in documents
@@ -264,7 +265,9 @@ def logged_entries(documents: Iterable[dict]) -> pd.DataFrame:
         if rule["status"] == ENTRIES
         for entry in rule["entries"]
     ]
-    columns = ["decision_date", "hash", "side", "horizon", "p_edge", "p_hit", "symbol"]
+    columns = [
+        "decision_date", "hash", "side", "horizon", "p_edge", "p_hit", "expected_net", "symbol"
+    ]  # fmt: skip
     frame = pd.DataFrame(rows) if rows else pd.DataFrame(columns=[*columns, "turnover_rank"])
     frame["decision_date"] = pd.to_datetime(frame["decision_date"]).astype("datetime64[ns]")
     return frame
@@ -395,36 +398,51 @@ def states(
 # --- today's entries ------------------------------------------------------------------
 
 
-def todays_entries(features: pd.DataFrame, rules: list[Rule], day: date) -> list[list[dict]]:
-    """Members of `day` meeting each rule, by turnover rank. `features` holds every decision
-    day up to `day` (the thresholds read the months before)."""
+def hedge_ratios(frame: pd.DataFrame) -> np.ndarray:
+    """Hedged sides: BTCUSDT x the beta of the decision day (research.engine.hedge_ratio);
+    NaN for BTCUSDT itself and members without a beta (no hedged trade)."""
+    ratio = np.clip(frame["beta_btc_30d"].to_numpy(dtype=float), 0.0, grammar.HEDGE_MAX_BETA)
+    ratio[frame["symbol"].to_numpy() == grammar.HEDGE_SYMBOL] = np.nan
+    return ratio
+
+
+def rule_masks(features: pd.DataFrame, rules: list[Rule]) -> tuple[pd.DataFrame, list[np.ndarray]]:
+    """`features` sorted by (decision_date, symbol), and per rule the rows meeting it with
+    point-in-time thresholds (each month reads the months before); a hedged rule also
+    needs a hedge. What the log enters and what the monitor compares with the history."""
     names = sorted({c.feature for r in rules for c in r.conditions})
     features = features.sort_values(["decision_date", "symbol"], kind="stable")
     features = features.reset_index(drop=True)
     for f in names:
         features[f] = np.asarray(pd.to_numeric(features[f], errors="coerce"), dtype=float)
     th = grammar.thresholds(features, tuple(names))
-    pick = features["decision_date"].to_numpy() == np.datetime64(day, "ns")
-    today = features.loc[pick].reset_index(drop=True)
-    month_index = th.month_index(cast(pd.Series, today["decision_date"]))
+    month_index = th.month_index(cast(pd.Series, features["decision_date"]))
 
     def x(feature: str) -> np.ndarray:
-        return today[feature].to_numpy(dtype=float)
+        return features[feature].to_numpy(dtype=float)
 
-    symbols = today["symbol"].to_numpy()
-    ranks = today["turnover_rank"].to_numpy()
-    # Hedged sides: BTCUSDT x the beta of the decision day (research.engine.hedge_ratio);
-    # BTCUSDT itself and members without a beta have no hedged trade.
-    ratio = hedgeable = np.zeros(0)
+    hedgeable = np.zeros(0, dtype=bool)
     if any(rule.hedged for rule in rules):
-        ratio = np.clip(x("beta_btc_30d"), 0.0, grammar.HEDGE_MAX_BETA)
-        hedgeable = ~np.isnan(ratio) & (symbols != grammar.HEDGE_SYMBOL)
-    out = []
+        hedgeable = ~np.isnan(hedge_ratios(features))
+    masks = []
     for rule in rules:
         hit = grammar.mask(th, month_index, x, rule.conditions)
-        if rule.hedged:
-            hit &= hedgeable
-        rows = np.flatnonzero(hit)
+        masks.append(hit & hedgeable if rule.hedged else hit)
+    return features, masks
+
+
+def todays_entries(features: pd.DataFrame, rules: list[Rule], day: date) -> list[list[dict]]:
+    """Members of `day` meeting each rule, by turnover rank. `features` holds every decision
+    day up to `day` (the thresholds read the months before)."""
+    features, masks = rule_masks(features, rules)
+    pick = features["decision_date"].to_numpy() == np.datetime64(day, "ns")
+    today = features.loc[pick].reset_index(drop=True)
+    symbols = today["symbol"].to_numpy()
+    ranks = today["turnover_rank"].to_numpy()
+    ratio = hedge_ratios(today) if any(rule.hedged for rule in rules) else np.zeros(0)
+    out = []
+    for rule, hit_all in zip(rules, masks, strict=True):
+        rows = np.flatnonzero(hit_all[pick])
         rows = rows[np.argsort(ranks[rows], kind="stable")]
         entries = [{"symbol": str(symbols[i]), "turnover_rank": int(ranks[i])} for i in rows]
         if rule.hedged:
@@ -472,6 +490,7 @@ def day_rules(
             "state": state.state,
             "p_edge": state.posterior["p_edge"],
             "p_hit": state.posterior["p_hit"],
+            "expected_net": state.posterior["mean"],  # per entry: the monitor's calibration
         }
         if found is None:
             rule.update(status=MISSED, entries=[])
@@ -672,7 +691,10 @@ def status_document(
             "p_edge": float(row["p_edge"]),
             "p_hit": float(row["p_hit"]),
             "closed": bool(row["closed"]),
-            **{k: (None if pd.isna(row[k]) else float(row[k])) for k in ("net", "mae", "mfe")},
+            **{
+                k: (None if pd.isna(row[k]) else float(row[k]))
+                for k in ("expected_net", "net", "mae", "mfe")
+            },
         }
         for row in scored.to_dict("records")
     ]

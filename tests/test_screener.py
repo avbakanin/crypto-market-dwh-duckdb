@@ -80,6 +80,7 @@ def test_sent_once_a_day_and_not_before_the_features(
     out = tmp_path / "out"
     args = ["--out-dir", str(out), "--nothing-new-exit-code", "99"]
     args += ["--candidates-dir", str(tmp_path / "candidates")]  # none registered
+    args += ["--signals-dir", str(tmp_path / "signals")]  # no forward log: no monitor
     clock = lambda: datetime(2026, 11, 28, 0, 20, tzinfo=UTC)  # noqa: E731
 
     early = warehouse(tmp_path, [date(2026, 11, 27)])

@@ -411,6 +411,65 @@ MART_SCHEMAS: dict[str, pa.Schema] = {
             ("is_off", pa.bool_()),
         ]
     ),
+    "mart_monitor_subjects": pa.schema(
+        [
+            ("as_of", pa.date32()),
+            ("labels_through", pa.date32()),
+            ("stream", pa.string()),
+            ("subject", pa.string()),
+            ("subject_text", pa.string()),
+            ("days_logged", pa.int32()),
+            ("closed_entries", pa.int32()),
+            ("closed_days", pa.int32()),
+        ]
+        + [
+            (c, pa.float64())
+            for c in (
+                "predicted_net",
+                "realized_net",
+                "ci_low",
+                "ci_high",
+                "t_stat",
+                "spearman",
+                "predicted_hit_rate",
+                "realized_hit_rate",
+            )
+        ]  # fmt: skip
+        + [
+            ("open_entries", pa.int32()),
+            ("overdue_entries", pa.int32()),
+            ("oldest_overdue_exit", pa.date32()),
+            ("missed_days", pa.int32()),
+            ("missed_last_7d", pa.int32()),
+            ("last_missed", pa.date32()),
+            ("alerts", pa.string()),
+        ]
+    ),
+    "mart_monitor_drift": pa.schema(
+        [
+            ("as_of", pa.date32()),
+            ("stream", pa.string()),
+            ("subject", pa.string()),
+            ("subject_text", pa.string()),
+            ("feature", pa.string()),
+            ("reference", pa.string()),
+            ("live_days", pa.int32()),
+            ("reference_days", pa.int32()),
+            ("out_share", pa.float64()),
+            ("psi", pa.float64()),
+            ("ks", pa.float64()),
+            ("is_alert", pa.bool_()),
+        ]
+    ),
+    "mart_monitor_alerts": pa.schema(
+        [
+            ("as_of", pa.date32()),
+            ("alert_key", pa.string()),
+            ("alert_kind", pa.string()),
+            ("alert_text", pa.string()),
+            ("is_event", pa.bool_()),
+        ]
+    ),
 }
 
 

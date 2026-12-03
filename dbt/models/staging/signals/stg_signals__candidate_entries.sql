@@ -27,6 +27,7 @@ select
     (e ->> 'horizon_days')::integer as horizon_days,
     (e ->> 'p_edge')::double as p_edge,
     (e ->> 'p_hit')::double as p_hit,
+    (e ->> 'expected_net')::double as expected_net,
     (e ->> 'closed')::boolean as is_closed,
     (e ->> 'net')::double as net_return,
     (e ->> 'mae')::double as mae,

@@ -86,6 +86,7 @@ def test_entries_are_logged_once_before_the_entry_and_chained(tmp_path: Path) ->
     expected = candidates.todays_entries(panel, [RULE], day)[0]
     assert rule["entries"] == expected and expected  # fa above its q90: some of 20 members
     assert rule["status"] == candidates.ENTRIES and rule["p_edge"] == PRIOR["p_edge"]
+    assert rule["expected_net"] == PRIOR["mean"]  # what the monitor calibrates against
     assert [e["turnover_rank"] for e in expected] == sorted(e["turnover_rank"] for e in expected)
     # A later run of the day logs nothing new and quotes the same file.
     again = candidates.run_day(at(day, 3), directory, panel, no_labels(), {})
@@ -100,6 +101,7 @@ def test_entries_are_logged_once_before_the_entry_and_chained(tmp_path: Path) ->
     assert status["rules"][0]["state"] == candidates.CANDIDATE
     assert len(status["entries"]) == len(expected)
     assert not any(e["closed"] for e in status["entries"])
+    assert {e["expected_net"] for e in status["entries"]} == {PRIOR["mean"]}
 
 
 def test_days_without_a_run_before_the_entry_are_logged_as_missed(tmp_path: Path) -> None:

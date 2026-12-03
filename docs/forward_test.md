@@ -58,6 +58,28 @@ open and closed trades, hit rate, mean net with a normal 95 % interval (a first 
 ignores the overlap of 14-day holdings), excess over the day's random member, survival of
 3x leverage, worst trade.
 
+## Monitoring (`signals/monitor.py`)
+
+Each morning, with the morning message (task `screener`), for both forward-test versions
+and every candidate rule. The message gets one `📊 MONITOR` line; an alert goes out as a
+separate `🚨 MONITOR` message only when it appears, and a `✅` one when it clears
+(`data/signals/monitor/state.json`). The numbers are in `data/signals/monitor/status.json`,
+`mart_monitor_{subjects,drift,alerts}` and the dashboard's Monitor tab. A failing monitor
+puts its error in the line; the message still goes out.
+
+| Check | Measured | Alert |
+|---|---|---|
+| Calibration, forward test | closed trades' mean net against the model's mean score; Spearman of score and net (shown from 10 trades) | >= 30 closed and the 95 % interval of the mean net below 0 (normal: the overlap of 14-day trades makes it narrow, a reason to look; dropping the paper mark runs the block bootstrap) |
+| Calibration, candidates | per decision day, the closed entries' mean net minus the expected net logged with them (the posterior mean of that day, `expected_net`, logged since 2026-12-03); t over the days | >= 20 closed days and t < -2 (a day's coins move together: the day is the unit, as in gate 6, which still kills at P < 0.2) |
+| Drift | the daily median of each feature over the day's entries, against the model's training window (forward test: the 6 market features; ranks are uniform by construction) or the days the rule fired in discovery and validation together (candidates: its condition features and the market features; all days would differ by construction) | >= 20 decision days, a reference of >= 100 days, and >= 15 % of the days outside the reference's p1-p99 (2 % expected); PSI and KS are shown only |
+| Lag | outcomes still open after the planned exit; the end of the 1-day labels | an outcome open > 4 days after its exit; 1-day labels ending > 4 days ago (14-day labels lag 16 days by design) |
+| Missed | missed days of both logs | a new missed day of the candidates' log, once (the forward test's own message tells its missed days) |
+
+Why not PSI as the alert: with 20 days and 10 bins its expected value without drift is
+about (bins - 1) / days = 0.45, above the usual 0.25 line. Why one pooled reference for
+the candidates: a rule fires on as few as ~30 validation days, whose p1-p99 is nearly the
+min and max, outside ~7 % of the time without drift.
+
 ## Criteria to drop the paper mark
 
 All of: running >= 183 days, >= 100 closed trades, and the 95 % interval of the mean net

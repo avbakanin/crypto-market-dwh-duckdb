@@ -644,6 +644,54 @@ def candidates_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         )
 
 
+def monitor_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
+    st.caption(
+        "Monitoring of the paper test and the candidates (signals/monitor.py), each morning: "
+        "realized net against the prediction (the model's score; the expected net logged "
+        "with a candidate's entry), drift of the decision days against the history the "
+        "estimate comes from, outcomes late more than 4 days after their exit, missed days. "
+        "Alerts go to Telegram when they appear and when they clear."
+    )
+    subjects = data.monitor_subjects(con, snapshot)
+    drift = data.monitor_drift(con, snapshot)
+    found = data.monitor_alerts(con, snapshot)
+    if subjects is None or drift is None or found is None:
+        st.info("This export has no monitor tables yet.")
+        return
+    if subjects.empty:
+        st.info("The monitor has not run yet: it runs with the morning message.")
+        return
+    st.subheader("Alerts")
+    if found.empty:
+        st.success("No alert in force.")
+    for kind, text in zip(found["alert_kind"], found["alert_text"], strict=True):
+        st.warning(f"{kind}: {text}")
+    percent = st.column_config.NumberColumn(format="percent")
+    st.subheader("Calibration, lag and missed days")
+    st.dataframe(
+        subjects,
+        hide_index=True,
+        column_config={
+            c: percent
+            for c in (
+                "predicted_net",
+                "realized_net",
+                "ci_low",
+                "ci_high",
+                "predicted_hit_rate",
+                "realized_hit_rate",
+            )
+        },  # fmt: skip
+    )
+    st.subheader("Drift of the decision days")
+    st.caption(
+        "Alert: at least 20 decision days, a reference of at least 100 days, and 15 % of the "
+        "days outside its p1-p99 (2 % expected). PSI and KS are shown only: few days make "
+        "them large without drift."
+    )
+    st.dataframe(drift, hide_index=True, column_config={"out_share": percent})
+
+
 def main() -> None:
     st.set_page_config(page_title="Crypto market pumps", page_icon="📈", layout="wide")
     try:
@@ -664,8 +712,15 @@ def main() -> None:
         st.stop()
     try:
         header(con, snapshot)
-        pumps, profile, quality, signals, engine = st.tabs(
-            ["Pumps", "Profile ±24 h", "Data quality", "Signals (paper test)", "Candidates"]
+        pumps, profile, quality, signals, engine, watch = st.tabs(
+            [
+                "Pumps",
+                "Profile ±24 h",
+                "Data quality",
+                "Signals (paper test)",
+                "Candidates",
+                "Monitor",
+            ]
         )
         with pumps:
             pumps_tab(con)
@@ -677,6 +732,8 @@ def main() -> None:
             signals_tab(con, snapshot)
         with engine:
             candidates_tab(con, snapshot)
+        with watch:
+            monitor_tab(con, snapshot)
     finally:
         con.close()
 

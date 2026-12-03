@@ -198,11 +198,54 @@ OPTIONAL_COLUMNS: dict[str, frozenset[str]] = {
             "is_off",
         }
     ),  # fmt: skip
+    # Monitoring of the paper test and the candidates (signals/monitor.py), since 2026-12-03.
+    "mart_monitor_subjects": frozenset(
+        {
+            "as_of",
+            "labels_through",
+            "stream",
+            "subject",
+            "subject_text",
+            "closed_entries",
+            "closed_days",
+            "predicted_net",
+            "realized_net",
+            "ci_low",
+            "ci_high",
+            "t_stat",
+            "spearman",
+            "predicted_hit_rate",
+            "realized_hit_rate",
+            "open_entries",
+            "overdue_entries",
+            "missed_days",
+            "last_missed",
+            "alerts",
+        }
+    ),  # fmt: skip
+    "mart_monitor_drift": frozenset(
+        {
+            "stream",
+            "subject_text",
+            "feature",
+            "reference",
+            "live_days",
+            "reference_days",
+            "out_share",
+            "psi",
+            "ks",
+            "is_alert",
+        }
+    ),  # fmt: skip
+    "mart_monitor_alerts": frozenset({"as_of", "alert_kind", "alert_text", "is_event"}),
 }
 FUNNEL = "mart_hypothesis_funnel"
 CANDIDATE_STATUS = "mart_candidate_status"
 CANDIDATE_ENTRIES = "fct_candidate_entries"
 CALIBRATION = "mart_candidate_calibration"
+MONITOR_SUBJECTS = "mart_monitor_subjects"
+MONITOR_DRIFT = "mart_monitor_drift"
+MONITOR_ALERTS = "mart_monitor_alerts"
 SIGNAL_LOG = "fct_signal_log"
 SIGNAL_PERFORMANCE = "mart_signal_performance"
 COVERAGE = "dq_data_coverage"
@@ -853,4 +896,46 @@ def candidate_calibration(
                ci_high, is_off
         FROM {CALIBRATION} ORDER BY p_hit_bin
         """,
+    )
+
+
+def monitor_subjects(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> pd.DataFrame | None:
+    """The monitor's versions and rules: predicted against realized net, lag, missed days."""
+    if MONITOR_SUBJECTS not in snapshot.tables:
+        return None
+    return frame(
+        con,
+        f"""
+        SELECT stream, subject_text AS subject, closed_entries, closed_days, predicted_net,
+               realized_net, ci_low, ci_high, t_stat, spearman, predicted_hit_rate,
+               realized_hit_rate, open_entries, overdue_entries, missed_days, last_missed,
+               alerts, as_of, labels_through
+        FROM {MONITOR_SUBJECTS} ORDER BY stream DESC, subject_text
+        """,
+    )
+
+
+def monitor_drift(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> pd.DataFrame | None:
+    """Drift rows, those in alert and the most drifted first."""
+    if MONITOR_DRIFT not in snapshot.tables:
+        return None
+    return frame(
+        con,
+        f"""
+        SELECT stream, subject_text AS subject, feature, reference, live_days, reference_days,
+               out_share, psi, ks, is_alert
+        FROM {MONITOR_DRIFT}
+        ORDER BY is_alert DESC, out_share DESC NULLS LAST, ks DESC NULLS LAST, subject, feature
+        """,
+    )
+
+
+def monitor_alerts(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> pd.DataFrame | None:
+    """The alerts in force on the monitor's last morning run."""
+    if MONITOR_ALERTS not in snapshot.tables:
+        return None
+    return frame(
+        con,
+        f"SELECT as_of, alert_kind, alert_text, is_event FROM {MONITOR_ALERTS} "
+        "ORDER BY alert_kind, alert_text",
     )

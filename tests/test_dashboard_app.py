@@ -40,6 +40,7 @@ def test_page_shows_the_export_and_every_tab(
     assert EXPORT_ID in text
     assert not app.warning  # fresh export
     labels = ["Pumps", "Profile ±24 h", "Data quality", "Signals (paper test)", "Candidates"]
+    labels.append("Monitor")
     assert [t.label for t in app.tabs] == labels
     assert app.metric[0].label == "Events" and app.metric[0].value == "4"
     assert "Checks that need a look" in [s.value for s in app.subheader]
@@ -151,6 +152,42 @@ def test_candidates_tab_shows_the_funnel_candidates_and_calibration(
     assert status["rule_text"].tolist() == ["breadth_above_sma20 < q10 -> long 7d"]
     assert any("symbol" in f and "C1USDT" in f["symbol"].tolist() for f in frames)
     assert any("No closed entry yet" in i.value for i in app.info)
+
+
+def test_monitor_tab_shows_alerts_calibration_and_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = make_mart_rows()
+    rows["mart_monitor_subjects"] = [
+        {"as_of": date(2026, 12, 20), "stream": "forward", "subject": "fwd_v",
+         "subject_text": "fwd_v", "closed_entries": 31, "closed_days": 31,
+         "realized_net": -0.02, "ci_high": -0.004, "overdue_entries": 0,
+         "alerts": "calibration"},
+    ]  # fmt: skip
+    rows["mart_monitor_drift"] = [
+        {"stream": "candidate", "subject": "h1", "subject_text": "fa > q90 -> long 7d",
+         "feature": "fa", "reference": "history", "live_days": 3, "reference_days": 200,
+         "out_share": 0.0, "is_alert": False},
+    ]  # fmt: skip
+    rows["mart_monitor_alerts"] = [
+        {"as_of": date(2026, 12, 20), "alert_key": "calibration:forward:fwd_v",
+         "alert_kind": "calibration", "alert_text": "fwd_v: the version loses",
+         "is_event": False},
+    ]  # fmt: skip
+    write_mart_export(tmp_path, exported_at=datetime.now(UTC), rows=rows)
+    app = run_app(tmp_path, monkeypatch)
+    assert "calibration: fwd_v: the version loses" in [w.value for w in app.warning]
+    frames = [d.value for d in app.dataframe]
+    assert any("realized_net" in f and f["subject"].tolist() == ["fwd_v"] for f in frames)
+    assert any("out_share" in f and f["feature"].tolist() == ["fa"] for f in frames)
+
+
+def test_monitor_tab_of_an_export_before_the_monitor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_mart_export(tmp_path, exported_at=datetime.now(UTC))
+    app = run_app(tmp_path, monkeypatch)
+    assert "This export has no monitor tables yet." in [i.value for i in app.info]
 
 
 def test_candidates_tab_of_an_export_before_the_engine(

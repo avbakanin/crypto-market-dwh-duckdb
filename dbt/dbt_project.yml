@@ -100,6 +100,8 @@ vars:
   # run rebuilds (signals/candidates.py) and the engine's run manifests.
   candidates_status_glob: data/signals/candidates/status.json
   engine_manifests_glob: data/research/engine/*/manifest.json
+  # Monitoring of the paper test and the candidates (signals/monitor.py, morning run).
+  monitor_status_glob: data/signals/monitor/status.json
   signal_criteria_min_days: 183
   signal_criteria_min_closed: 100
 

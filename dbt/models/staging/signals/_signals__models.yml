@@ -100,3 +100,53 @@ models:
         data_tests: [unique, not_null]
       - name: gate5
         data_tests: [not_null]
+
+  - name: stg_signals__monitor_subjects
+    description: >
+      The monitor's subjects (signals/monitor.py): forward-test versions and candidate
+      rules with predicted against realized net, late outcomes and missed days, and the
+      alert kinds in force.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [stream, subject]
+    columns:
+      - name: stream
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [forward, candidate]
+      - name: closed_entries
+        data_tests: [not_null]
+      - name: overdue_entries
+        data_tests: [not_null]
+
+  - name: stg_signals__monitor_drift
+    description: >
+      The monitor's drift rows: per subject, feature and reference, the decision days'
+      share outside the reference's p1-p99, PSI and KS, and whether it alerts.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [stream, subject, feature, reference]
+    columns:
+      - name: is_alert
+        data_tests: [not_null]
+      - name: out_share
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 1
+
+  - name: stg_signals__monitor_alerts
+    description: The monitor's alerts in force on its day (states and recent missed days).
+    columns:
+      - name: alert_key
+        data_tests: [unique, not_null]
+      - name: alert_kind
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [calibration, drift, lag, missed]

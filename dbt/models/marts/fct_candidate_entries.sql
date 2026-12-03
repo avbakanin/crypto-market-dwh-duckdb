@@ -10,6 +10,7 @@ select
     entries.horizon_days,
     entries.p_edge,
     entries.p_hit,
+    entries.expected_net,
     entries.is_closed,
     entries.net_return,
     case when entries.is_closed then entries.net_return > 0 end as is_hit,

@@ -4,7 +4,9 @@ Run from repo root: python -m signals.screener [--no-telegram] [--nothing-new-ex
 
 The morning message: the CANDIDATE section first (rules of the hypothesis engine in their
 paper record, signals/candidates.py: today's entries are logged here, before 01:00 UTC),
-then the market context below.
+the MONITOR line (signals/monitor.py: calibration, drift, lag and missed days of the paper
+test and the candidates; its alerts follow as separate messages, only when it is time to
+act), then the market context below.
 
 Once a day, as soon as the features of today (decision date D, data of days <= D-1) are
 built: the members that meet each rule, top ROWS_PER_RULE by its sort column, and a market
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -29,6 +32,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 WAREHOUSE = PROJECT_ROOT / "warehouse" / "crypto_dwh.duckdb"
 OUT_DIR = PROJECT_ROOT / "data" / "signals" / "screener"
 CANDIDATES_DIR = PROJECT_ROOT / "data" / "signals" / "candidates"
+SIGNALS_DIR = PROJECT_ROOT / "data" / "signals"
 ROWS_PER_RULE = 5
 
 
@@ -147,6 +151,7 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
     parser.add_argument("--warehouse", type=Path, default=WAREHOUSE)
     parser.add_argument("--out-dir", type=Path, default=OUT_DIR)
     parser.add_argument("--candidates-dir", type=Path, default=CANDIDATES_DIR)
+    parser.add_argument("--signals-dir", type=Path, default=SIGNALS_DIR)
     parser.add_argument("--no-telegram", action="store_true")
     parser.add_argument("--nothing-new-exit-code", type=int, default=0)
     args = parser.parse_args(argv)
@@ -167,6 +172,9 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
         print(f"candidates of {day} wait for complete features")
         return args.nothing_new_exit_code
     text = message(day, panel)
+    report = monitor_report(args, now)
+    if report is not None:
+        text = f"{report.line}\n\n{text}"
     if section is not None:
         text = f"{section}\n\n{text}"
     print(text)
@@ -176,7 +184,40 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
         notify.send(text)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     out.write_text(text + "\n", encoding="utf-8", newline="\n")
+    if report is not None and report.messages is not None:
+        for alert in report.messages:
+            print(alert)
+            if not args.no_telegram:
+                from signals import notify
+
+                notify.send(alert)
+        from signals import monitor
+
+        monitor.save_state(args.signals_dir, report.state)
     return 0
+
+
+@dataclass
+class MonitorLine:
+    line: str
+    messages: list[str] | None  # None: the monitor failed, its alert state stays
+    state: dict
+
+
+def monitor_report(args: argparse.Namespace, now: datetime) -> MonitorLine | None:
+    """The monitor's line and alerts, or None with nothing to monitor. A failure becomes
+    the line (the morning message still goes out) and keeps the alert state."""
+    has_log = (args.signals_dir / "log").exists()
+    if not has_log and not (args.candidates_dir / "registry.jsonl").exists():
+        return None
+    from signals import monitor
+
+    try:
+        report = monitor.daily(args.warehouse, now, args.signals_dir, args.candidates_dir)
+    except Exception as error:  # reported in the message, not swallowed
+        traceback.print_exc()
+        return MonitorLine(f"📊 MONITOR failed: {type(error).__name__}: {error}", None, {})
+    return MonitorLine(report.line, report.messages, report.state)
 
 
 if __name__ == "__main__":

@@ -449,3 +449,18 @@ models:
     columns:
       - name: p_hit_bin
         data_tests: [unique, not_null]
+
+  - name: mart_monitor_subjects
+    description: >
+      Monitoring of the paper test and the candidates (signals/monitor.py): per version or
+      rule, the closed entries' realized net against the prediction (the model's score, or
+      the expected net logged with the entry), late outcomes, missed days and the alerts
+      in force. The dashboard's Monitor tab.
+
+  - name: mart_monitor_drift
+    description: >
+      Drift of the decision days against the history the estimate comes from: per subject
+      and feature, the share outside p1-p99 of the reference (alerting), PSI and KS (shown).
+
+  - name: mart_monitor_alerts
+    description: The monitor's alerts in force on its last morning run.

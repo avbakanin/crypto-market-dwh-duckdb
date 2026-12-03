@@ -83,6 +83,12 @@ EXPORTS = (
         "fct_candidate_entries", "marts.fct_candidate_entries", "decision_date, rule_hash, symbol"
     ),
     MartExport("mart_candidate_calibration", "marts.mart_candidate_calibration", "p_hit_bin"),
+    # Monitoring of the paper test and the candidates (signals/monitor.py).
+    MartExport("mart_monitor_subjects", "marts.mart_monitor_subjects", "stream, subject"),
+    MartExport(
+        "mart_monitor_drift", "marts.mart_monitor_drift", "stream, subject, feature, reference"
+    ),
+    MartExport("mart_monitor_alerts", "marts.mart_monitor_alerts", "alert_key"),
 )
 
 INTEGER_TYPES = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})
