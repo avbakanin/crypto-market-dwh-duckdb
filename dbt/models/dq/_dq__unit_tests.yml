@@ -76,3 +76,28 @@ unit_tests:
         - {dataset: top_account_ratio_1h, row_count: 2, symbol_count: 1, data_from: "2026-11-24 07:00:00+00:00", data_to: "2026-11-24 08:00:00+00:00", latest_batch_id: 20261124T080711Z}
         - {dataset: top_position_ratio_1h, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
         - {dataset: global_account_ratio_1h, row_count: 1, symbol_count: 1, data_from: "2026-11-24 06:00:00+00:00", data_to: "2026-11-24 06:00:00+00:00", latest_batch_id: 20261124T070712Z}
+
+  - name: dq_um_funding_irregular_steps_split_changes_from_misses
+    description: >
+      Regular steps (the interval, or the next one's) are not listed. A step shorter than
+      the longer interval while the interval changes is a move onto the new grid; a
+      longer step is a missed settlement, also across an interval change.
+    model: dq_um_funding_irregular_steps
+    given:
+      - input: ref('stg_binance__um_archive_funding_rate')
+        rows:
+          # A: 8 h, then 4 h after a regular 4 h step, then 4 h skipped once (8 h step)
+          - {contract_symbol: A, funding_hour: "2026-01-01 00:00:00+00:00", interval_hours: 8}
+          - {contract_symbol: A, funding_hour: "2026-01-01 08:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: A, funding_hour: "2026-01-01 12:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: A, funding_hour: "2026-01-01 20:00:00+00:00", interval_hours: 4}
+          # B: 1 h -> 4 h after 3 h (grid move), then 4 h -> 8 h after a month (missing data)
+          - {contract_symbol: B, funding_hour: "2026-01-01 00:00:00+00:00", interval_hours: 1}
+          - {contract_symbol: B, funding_hour: "2026-01-01 01:00:00+00:00", interval_hours: 1}
+          - {contract_symbol: B, funding_hour: "2026-01-01 04:00:00+00:00", interval_hours: 4}
+          - {contract_symbol: B, funding_hour: "2026-02-01 00:00:00+00:00", interval_hours: 8}
+    expect:
+      rows:
+        - {contract_symbol: A, funding_hour: "2026-01-01 12:00:00+00:00", step_hours: 8, step_kind: missed_settlement}
+        - {contract_symbol: B, funding_hour: "2026-01-01 01:00:00+00:00", step_hours: 3, step_kind: interval_change}
+        - {contract_symbol: B, funding_hour: "2026-01-01 04:00:00+00:00", step_hours: 740, step_kind: missed_settlement}

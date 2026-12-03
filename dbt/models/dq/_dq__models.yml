@@ -57,3 +57,19 @@ models:
         data_tests: [unique, not_null]
       - name: data_to
         description: Last point of the series; for candles the close of the last hour.
+
+  - name: dq_um_funding_irregular_steps
+    description: >
+      Archive funding steps that differ from both neighbouring intervals, classified as
+      interval_change (the interval changes and the step is shorter than the longer of
+      the two: moving onto the new grid, expected) or missed_settlement (a longer step:
+      a skipped settlement or missing data). Only missed settlements warn
+      (assert_um_funding_follows_interval), so a new interval change does not raise the
+      "DQ warnings grew" alert.
+    columns:
+      - name: step_kind
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [interval_change, missed_settlement]
