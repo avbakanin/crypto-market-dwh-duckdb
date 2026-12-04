@@ -297,5 +297,5 @@ with Airflow's own interpreter.
 ## Footprint
 
 A regular run takes 12–20 minutes, most of it the archive download (up to 11 minutes)
-and the dbt build (3–8 minutes, incremental hourly models). The warehouse file is about 14 GB and is a
-cache; `data/signals` (the logs) is not, and is backed up daily.
+and the dbt build (3–8 minutes, incremental hourly models). The landing zone (the source of truth) is about
+19 GB, the warehouse file about 14 GB and a cache; `data/signals` (the logs) is not, and is backed up daily.
