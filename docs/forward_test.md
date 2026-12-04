@@ -77,6 +77,7 @@ puts its error in the line; the message still goes out, followed by a separate
 | Drift | the daily median of each feature over the day's entries, against the model's training window (forward test: the 6 market features; ranks are uniform by construction) or the days the rule fired in discovery and validation together (candidates: its condition features and the market features; all days would differ by construction) | >= 20 decision days, a reference of >= 100 days, and >= 15 % of the days outside the reference's p1-p99 (2 % expected); PSI and KS are shown only |
 | Lag | outcomes still open after the planned exit; the end of the 1-day labels | an outcome open > 4 days after its exit; 1-day labels ending > 4 days ago (14-day labels lag 16 days by design) |
 | Missed | missed days of both logs | a new missed day of the candidates' log, once (the forward test's own message tells its missed days) |
+| Backup | the last clean run of `python -m signals.backup` (`data/signals/monitor/backup.json`, written on the host by the Windows task) | older than 2 days, or none recorded (source note 155) |
 
 Why not PSI as the alert: with 20 days and 10 bins its expected value without drift is
 about (bins - 1) / days = 0.45, above the usual 0.25 line. Why one pooled reference for

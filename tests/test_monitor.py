@@ -270,6 +270,14 @@ def test_labels_late_after_4_days() -> None:
     assert late.key == "lag:labels"
 
 
+def test_backup_late_after_2_days_or_never_recorded() -> None:
+    assert monitor.alerts([], [], None, [], TODAY, TODAY - timedelta(days=2)) == []
+    (late,) = monitor.alerts([], [], None, [], TODAY, TODAY - timedelta(days=3))
+    assert late.key == "lag:backup" and "last clean one 2026-12-17" in late.text
+    (never,) = monitor.alerts([], [], None, [], TODAY, date.min)
+    assert never.key == "lag:backup" and "none recorded" in never.text
+
+
 def test_an_alert_is_told_when_it_appears_and_when_it_clears() -> None:
     a = monitor.Alert("lag:labels", "labels late")
     e = monitor.Alert("missed:candidate:2026-12-18", "missed", event=True)

@@ -1,0 +1,71 @@
+"""signals.backup: write-once, append-only and derived files, and what it reports."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from signals import backup
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode())
+
+
+def tree(data: Path) -> None:
+    write(data / "signals/log/2026-12-01.json", "day 1\n")
+    write(data / "signals/candidates/registry.jsonl", '{"rule": 1}\n')
+    write(data / "signals/candidates/status.json", '{"as_of": "2026-12-01"}\n')
+    write(data / "research/hypothesis_log.jsonl", '{"name": "a"}\n')
+
+
+def run(data: Path, target: Path) -> int:
+    return backup.main(["--data-dir", str(data), "--target", str(target), "--no-telegram"])
+
+
+def test_first_run_copies_everything_and_records_itself(tmp_path: Path) -> None:
+    data, target = tmp_path / "data", tmp_path / "backup"
+    tree(data)
+    assert run(data, target) == 0
+    assert (target / "signals/log/2026-12-01.json").read_bytes() == b"day 1\n"
+    assert (target / "research/hypothesis_log.jsonl").is_file()
+    record = json.loads((data / backup.RECORD).read_bytes())
+    assert record["copied"] == 4 and record["unchanged"] == 0
+    assert run(data, target) == 0  # the record itself is derived: copied, then unchanged
+    assert run(data, target) == 0
+    assert json.loads((data / backup.RECORD).read_bytes())["copied"] == 1  # the record
+    assert not list(target.rglob(".*.tmp"))
+
+
+def test_appended_and_derived_files_are_updated(tmp_path: Path) -> None:
+    data, target = tmp_path / "data", tmp_path / "backup"
+    tree(data)
+    run(data, target)
+    write(data / "signals/candidates/registry.jsonl", '{"rule": 1}\n{"rule": 2}\n')
+    write(data / "signals/candidates/status.json", '{"as_of": "2026-12-02"}\n')
+    assert run(data, target) == 0
+    kept = target / "signals/candidates"
+    assert (kept / "registry.jsonl").read_bytes() == b'{"rule": 1}\n{"rule": 2}\n'
+    assert (kept / "status.json").read_bytes() == b'{"as_of": "2026-12-02"}\n'
+
+
+def test_changed_write_once_rewritten_append_only_and_deleted_files_are_kept(
+    tmp_path: Path,
+) -> None:
+    data, target = tmp_path / "data", tmp_path / "backup"
+    tree(data)
+    run(data, target)
+    record = (data / backup.RECORD).read_bytes()
+    write(data / "signals/log/2026-12-01.json", "day 1, edited\n")
+    write(data / "research/hypothesis_log.jsonl", '{"name": "b"}\n')
+    (data / "signals/candidates/registry.jsonl").unlink()
+    assert run(data, target) == 1
+    assert (target / "signals/log/2026-12-01.json").read_bytes() == b"day 1\n"
+    assert (target / "research/hypothesis_log.jsonl").read_bytes() == b'{"name": "a"}\n'
+    assert (target / "signals/candidates/registry.jsonl").is_file()
+    assert (data / backup.RECORD).read_bytes() == record  # a run with problems records nothing
+    log = (target / backup.LOG_NAME).read_text(encoding="utf-8")
+    assert "PROBLEM signals/log/2026-12-01.json: write-once file changed" in log
+    assert "PROBLEM research/hypothesis_log.jsonl: append-only file rewritten" in log
+    assert "PROBLEM signals/candidates/registry.jsonl: in the backup, missing" in log

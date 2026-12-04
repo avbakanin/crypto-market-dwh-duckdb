@@ -21,6 +21,8 @@ time to act.
   more than LAG_DAYS ago (14-day labels lag 16 days by design).
 - Missed: a new missed day of the candidates' log (the forward test's own message
   already tells its missed days).
+- Backup: the last clean run of signals/backup.py (monitor/backup.json, written on the
+  host) older than BACKUP_MAX_DAYS, or none recorded.
 
 An alert is sent when it appears and once more when it clears; a missed day once
 (data/signals/monitor/state.json). data/signals/monitor/status.json holds the numbers for
@@ -58,6 +60,7 @@ PSI_BINS = 10
 LAG_DAYS = 4
 MIN_SPEARMAN = 10  # closed trades before the rank correlation is shown
 MISSED_RECENT_DAYS = 7  # older missed days are history (the dashboard), not news
+BACKUP_MAX_DAYS = 2  # the backup runs daily: one failed night is not yet an alert
 Z95 = 1.959963984540054
 
 FORWARD, CANDIDATE = "forward", "candidate"
@@ -345,7 +348,10 @@ def alerts(
     labels_through: date | None,
     missed_candidate_days: list[date],
     today: date,
+    backup_on: date | None = None,
 ) -> list[Alert]:
+    """backup_on: the day of the last clean backup (date.min: none recorded); None: not
+    checked."""
     out = []
     for s in subjects:
         name = s["subject_text"]
@@ -410,6 +416,15 @@ def alerts(
                 "lag:labels",
                 f"1-day labels end {labels_through}, more than {LAG_DAYS} days ago: the "
                 "archive or the build is late, outcomes stall",
+            )
+        )
+    if backup_on is not None and (today - backup_on).days > BACKUP_MAX_DAYS:
+        when = "none recorded" if backup_on == date.min else f"last clean one {backup_on}"
+        out.append(
+            Alert(
+                "lag:backup",
+                f"backup of data/signals and data/research: {when}, more than "
+                f"{BACKUP_MAX_DAYS} days ago (python -m signals.backup, Windows task)",
             )
         )
     for day in missed_candidate_days:
@@ -571,7 +586,13 @@ def daily(warehouse: Path, now: datetime, signals_dir: Path, candidates_dir: Pat
     subjects = forward_subjects(log, now) + candidate_subjects(status, documents, now)
     drift = forward_drift(features, log, model_windows(signals_dir / "models"))
     drift += candidate_drift(features, status, documents)
-    current = alerts(subjects, drift, labels_through, candidate_missed_days(documents), today)
+    backup = read_json(monitor_dir / "backup.json", {})
+    backup_on = (
+        datetime.fromisoformat(backup["at"]).astimezone(UTC).date() if "at" in backup else date.min
+    )
+    current = alerts(
+        subjects, drift, labels_through, candidate_missed_days(documents), today, backup_on
+    )
     annotate(subjects, drift, current)
     state = read_json(monitor_dir / "state.json", {})
     messages, next_state = transition(state, current)
@@ -579,6 +600,7 @@ def daily(warehouse: Path, now: datetime, signals_dir: Path, candidates_dir: Pat
         "as_of": today.isoformat(),
         "computed_at": now.astimezone(UTC).isoformat(),
         "labels_through": labels_through.isoformat() if labels_through else None,
+        "backup_on": None if backup_on == date.min else backup_on.isoformat(),
         "subjects": subjects,
         "drift": drift,
         "alerts": [{"key": a.key, "text": a.text, "event": a.event} for a in current],
