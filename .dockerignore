@@ -18,6 +18,7 @@
 !requirements-research.txt
 !requirements-signals.txt
 !signals/
+!mcp_server/
 
 # Generated files and secrets inside the allowed directories stay out too.
 **/__pycache__/

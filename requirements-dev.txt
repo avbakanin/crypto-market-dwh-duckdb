@@ -5,3 +5,5 @@
 pytest>=8.0
 ruff>=0.6
 pyright[nodejs]>=1.1.400
+# The local MCP server (mcp_server/, docs/mcp.md): never in the pipeline image.
+mcp==2.3.0

@@ -430,3 +430,29 @@ unit_tests:
         - {decision_date: 2026-12-02, version: a, outcome_status: open, exit_reason: null, is_stopped: null, exit_time: null, pick_net_return: null, hedge_net_return: null, net_return: null, mae: null, exposure: null, excess_return: null, survives_3x: null}
         - {decision_date: 2026-12-01, version: c, outcome_status: closed, exit_reason: horizon, is_stopped: false, exit_time: "2026-12-15 01:00:00+00", pick_net_return: 0.25, hedge_net_return: -0.0625, net_return: 0.25, mae: -0.125, exposure: 1, excess_return: -0.25, survives_3x: true}
         - {decision_date: 2026-12-03, version: b, outcome_status: null, exit_reason: null, is_stopped: null, exit_time: null, pick_net_return: null, hedge_net_return: null, net_return: null, mae: null, exposure: null, excess_return: null, survives_3x: null}
+
+  - name: symbol_recent_keeps_120_decision_days_and_joins_the_close_of_d_minus_1
+    description: >
+      Days D-119..D are kept, D-120 is not; the close is the bar of feature_date (D-1),
+      not of D; a member without structure features or a bar keeps its row with nulls.
+    model: mart_symbol_recent
+    given:
+      - input: ref('int_um__features_daily')
+        rows:
+          - {decision_date: 2026-12-04, feature_date: 2026-12-03, symbol: AAAUSDT, turnover_rank: 1, ret_1d: 0.01}
+          - {decision_date: 2026-12-04, feature_date: null, symbol: BBBUSDT, turnover_rank: 2, ret_1d: null}
+          - {decision_date: 2026-08-07, feature_date: 2026-08-06, symbol: AAAUSDT, turnover_rank: 3, ret_1d: 0.02}
+          - {decision_date: 2026-08-06, feature_date: 2026-08-05, symbol: AAAUSDT, turnover_rank: 4, ret_1d: 0.03}
+      - input: ref('int_um__structure_features_daily')
+        rows:
+          - {decision_date: 2026-12-04, symbol: AAAUSDT, premium_1d: 0.0005, depth_1pct_usdt: 1000000}
+      - input: ref('int_um__daily_bars')
+        rows:
+          - {symbol: AAAUSDT, trade_date: 2026-12-03, close_price: 10}
+          - {symbol: AAAUSDT, trade_date: 2026-12-04, close_price: 99}
+          - {symbol: AAAUSDT, trade_date: 2026-08-06, close_price: 7}
+    expect:
+      rows:
+        - {decision_date: 2026-12-04, symbol: AAAUSDT, turnover_rank: 1, close_price: 10, ret_1d: 0.01, premium_1d: 0.0005, depth_1pct_usdt: 1000000}
+        - {decision_date: 2026-12-04, symbol: BBBUSDT, turnover_rank: 2, close_price: null, ret_1d: null, premium_1d: null, depth_1pct_usdt: null}
+        - {decision_date: 2026-08-07, symbol: AAAUSDT, turnover_rank: 3, close_price: 7, ret_1d: 0.02, premium_1d: null, depth_1pct_usdt: null}

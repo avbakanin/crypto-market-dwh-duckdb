@@ -464,3 +464,20 @@ models:
 
   - name: mart_monitor_alerts
     description: The monitor's alerts in force on its last morning run.
+
+  - name: mart_symbol_recent
+    description: >
+      The last 120 decision days of the members: per (decision_date D, member of D) the
+      features the morning run of D saw, premium and book depth, and the close of D-1.
+      Exported for the MCP server's `symbol` tool (docs/mcp.md).
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [decision_date, symbol]
+    columns:
+      - name: decision_date
+        data_tests: [not_null]
+      - name: symbol
+        data_tests: [not_null]
+      - name: turnover_rank
+        data_tests: [not_null]

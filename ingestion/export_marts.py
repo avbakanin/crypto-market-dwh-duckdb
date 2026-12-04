@@ -89,6 +89,8 @@ EXPORTS = (
         "mart_monitor_drift", "marts.mart_monitor_drift", "stream, subject, feature, reference"
     ),
     MartExport("mart_monitor_alerts", "marts.mart_monitor_alerts", "alert_key"),
+    # The last 120 decision days of the members, for the MCP server (mcp_server/).
+    MartExport("mart_symbol_recent", "marts.mart_symbol_recent", "decision_date, symbol"),
 )
 
 INTEGER_TYPES = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})

@@ -470,6 +470,19 @@ MART_SCHEMAS: dict[str, pa.Schema] = {
             ("is_event", pa.bool_()),
         ]
     ),
+    # A part of the mart's columns: the MCP server passes the rest through (select *).
+    "mart_symbol_recent": pa.schema(
+        [
+            ("decision_date", pa.date32()),
+            ("feature_date", pa.date32()),
+            ("symbol", pa.string()),
+            ("turnover_rank", pa.int64()),
+            ("close_price", pa.decimal128(38, 8)),
+            ("ret_7d", pa.float64()),
+            ("funding_7d", pa.decimal128(38, 8)),
+            ("premium_1d", pa.float64()),
+        ]
+    ),
 }
 
 
