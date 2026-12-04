@@ -67,12 +67,16 @@ Funding cold (shorts pay):
   (2025-07 … 2026-11: +0.65 %, p 0.42). Nothing is fit to trade with leverage yet.
 - **Forward test** ([docs/forward_test.md](docs/forward_test.md)): since 2026-11-29 two
   versions decide daily, before the entry, into a chained log whose hash goes to
-  Telegram as an outside, timestamped copy. A missed day stays missed.
+  Telegram as an outside, timestamped copy. A missed day stays missed. The model is
+  frozen per half-year block (2026-11-29, then every 1 January and 1 July); from 2027-01-01
+  each block's training rows are kept beside its model, and the run that trains it refits
+  the model from them and alerts if the refit differs.
 - **Hypothesis engine** ([docs/hypothesis_engine.md](docs/hypothesis_engine.md)): 31,488
   rules of one or two features against their own historical quantiles, through
   discovery → robustness → validation with Benjamini–Hochberg → matched placebo → one
   rule per bet. 9 survive as candidates; a candidate becomes a signal only after gate 6
-  (forward evidence) and the owner's confirmation. Every rule ever tried is counted in a
+  (forward evidence: P(edge > 0) ≥ 0.95 both with the history and on the forward record
+  alone) and the owner's confirmation. Every rule ever tried is counted in a
   hypothesis ledger.
 
 | Gate | Rules |
@@ -227,7 +231,7 @@ about Binance, DuckDB, dbt, Airflow and Docker with its evidence.
 | Orchestration and alerts | Airflow 3.4.0 (LocalExecutor) in Docker Compose, Telegram bot, healthchecks.io |
 | Dashboard | Streamlit 1.67, DuckDB, Altair |
 | Questions in plain language | MCP 2.3 (stdio, read-only), Claude Desktop |
-| Quality of the code | pytest (652 tests + 78 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
+| Quality of the code | pytest (684 tests + 78 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
 
 ## Run it
 
@@ -248,6 +252,11 @@ docker compose --profile dashboard up -d dashboard
 4. In the Airflow UI at http://127.0.0.1:8090 unpause `crypto_pipeline`. Each run
    extracts what is new, loads, builds, tests and exports; the 00:07 UTC run also decides
    the day. The dashboard is at http://127.0.0.1:8502.
+5. Schedule the backup daily (Windows Task Scheduler, the local `.venv`):
+   `python -m signals.backup` copies `data/signals` and `data/research`, which nothing can
+   rebuild, to OneDrive; logs and models are copied once and never overwritten, the
+   append-only files only when they extend their copy. The monitor alerts when the backup
+   is older than 2 days.
 
 Manual commands (`docker compose run --rm project ...`) only between DAG runs: DuckDB
 allows one writer. After a change to `ingestion/` or `dbt/`, rebuild the image and run
@@ -278,6 +287,9 @@ with Airflow's own interpreter.
 - **Incremental = full:** the incremental hourly models were checked against a full
   rebuild: 0 differing rows. The labels are checked once a month, read-only, between DAG
   runs: `python -m research.check_labels` (exit 1 on any differing row).
+- **Frozen models:** `python -m signals.models --verify <block>` refits a block's model from
+  its saved training panel and must reproduce the model file byte for byte (in the
+  pipeline's image; blocks from 2027-01-01).
 
 ## Repository
 
@@ -299,4 +311,5 @@ with Airflow's own interpreter.
 
 A regular run takes 12–20 minutes, most of it the archive download (up to 11 minutes)
 and the dbt build (3–8 minutes, incremental hourly models). The landing zone (the source of truth) is about
-19 GB, the warehouse file about 14 GB and a cache; `data/signals` (the logs) is not, and is backed up daily.
+19 GB, the warehouse file about 14 GB and a cache; `data/signals` (logs, frozen models and
+their training panels, ~12 MB a block) and `data/research` are not, and are backed up daily.
