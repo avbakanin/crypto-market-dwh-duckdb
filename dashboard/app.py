@@ -598,7 +598,8 @@ def candidates_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         "Hypothesis engine (docs/hypothesis_engine.md): simple rules through gates 1-5 on the "
         "history, weekly; survivors are followed as CANDIDATES in a paper record (entries "
         "logged before 01:00 UTC, chained). Gate 6 needs 60 trade days (decision days with "
-        "closed entries), 183 days and P(edge > 0) >= 0.95; a rule becomes a signal only by "
+        "closed entries), 183 days and P(edge > 0) >= 0.95 on the prior and on the forward record "
+        "alone; a rule becomes a signal only by "
         "the owner's confirmation."
     )
     funnel = data.hypothesis_funnel(con, snapshot)

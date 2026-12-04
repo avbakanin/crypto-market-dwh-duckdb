@@ -39,7 +39,7 @@ number of rules ever tested is counted, and the corrections use it.
 | 3 | Validation | 2023-07 .. 2025-06 | evidence | mean net > 0 with a block bootstrap by date (events cluster on days: effective N is days, not events); Benjamini-Hochberg over every rule that reached gate 3, cumulative across grammar versions |
 | 4 | Matched placebo | 2020 .. 2025-06 | evidence | beats random entries of the same contracts, months and market regime (the existing placebo protocol), not just zero |
 | 5 | De-duplication | - | filter | among survivors whose event sets overlap (Jaccard > 0.5), or that take the same side on mostly the same days (Jaccard of event days > 0.5), only the best is kept: correlated rules are one bet |
-| 6 | Forward paper | from registration | evidence | sequential: ready after >= 60 trade days (decision days with closed entries) and >= 183 days with P(mean > 0) >= 0.95, a signal only by the owner's confirmation; killed when P(mean > 0) < 0.2 after >= 20 trade days |
+| 6 | Forward paper | from registration | evidence | sequential: ready after >= 60 trade days (decision days with closed entries) and >= 183 days with P(mean > 0) >= 0.95 on the registration prior and on the forward record alone, a signal only by the owner's confirmation; killed after >= 20 trade days when P < 0.2 on the prior or P < 0.05 on the forward record alone |
 | 7 | Live monitoring | rolling | evidence | demoted when the last 90 days alone (flat prior) give P(mean > 0) < 0.2; calibration on the dashboard |
 
 Data after 2025-06 served as the LightGBM holdout (spent); for engine rules it is
@@ -153,6 +153,14 @@ after the daily close and reports what history says. No orders.
   on (block bootstrap by day, standard error floored at 0.2 %). Gate 7 reads the 90-day
   window without the registration prior: on that prior 90 days at -3 % a trade still read
   P = 0.67. Killed and demoted are final.
+- Gate 6 reads the forward record alone too (review 2026-12-04, before any closed entry):
+  the prior comes from one validation period (2023-07 .. 2025-06, a bull market; all nine
+  candidates are long), and the block length is not the reason it is narrow (the standard
+  error of the nine is the same with blocks of 7 to 90 days). On it a forward +0.5 % a
+  trade read ready after 60 trade days (record alone P 0.63) and -2 % a trade was not
+  killed (P 0.28; alone 0.02). Now ready also needs P >= 0.95 of the record alone (flat
+  prior), and a kill also comes when the record alone gives P < 0.05 (its 95 % interval
+  below 0). `status.json` has `forward_p_edge`.
 - The morning message (task `screener`): the CANDIDATE section, then the market context.
   Per rule: conditions, side, horizon, state; P(edge > 0), expected hit rate and net (the
   posterior); history (cases, median, mean, excess over the day's average member, marked

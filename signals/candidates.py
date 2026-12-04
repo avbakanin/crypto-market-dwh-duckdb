@@ -16,11 +16,16 @@ Gate 6 (evidence, forward): the posterior P(mean net > 0) is the registration po
 updated by the closed trades (normal, block-bootstrap standard error by day, from 10 trade
 days on). The unit of evidence is a trade day (a decision day with closed entries): a
 market-wide rule enters most members at once, and its entries of a day are one bet. A rule
-is ready for promotion after >= 60 trade days and >= 183 days with P >= 0.95; it is killed
-when P < 0.2 at any point after >= 20 trade days. A ready rule becomes a SIGNAL only
-by the owner's line in config/candidate_promotions.csv. Gate 7: a signal is demoted when
-its last 90 days of trades alone (flat prior) give P(mean net > 0) < 0.2: on the
-registration prior a decay would hide for months (90 days at -3 % a trade still read 0.67).
+is ready for promotion after >= 60 trade days and >= 183 days with P >= 0.95 both on the
+registration prior and on the forward record alone (flat prior); it is killed at any point
+after >= 20 trade days when P < 0.2 on the prior or P < 0.05 on the forward record alone.
+The forward-only conditions exist because the prior comes from one validation period
+(2023-07 .. 2025-06, one bull market): on it a forward edge of +0.5 % a trade read ready
+after 60 trade days, and -2 % a trade was not killed (review 2026-12-04). A ready rule
+becomes a SIGNAL only by the owner's line in config/candidate_promotions.csv. Gate 7: a
+signal is demoted when its last 90 days of trades alone (flat prior) give P(mean net > 0)
+< 0.2: on the registration prior a decay would hide for months (90 days at -3 % a trade
+still read 0.67).
 Killed and demoted are final.
 Event costs and labels are the engine's (research.engine.read_labels).
 
@@ -67,6 +72,7 @@ PROMOTE_MIN_DAYS = 183  # as the forward test (signals/registry.py)
 PROMOTE_P = 0.95
 KILL_MIN_TRADE_DAYS = 20
 KILL_P = 0.20
+FORWARD_KILL_P = 0.05  # of the forward record alone (flat prior): its 95 % interval below 0
 DEMOTE_WINDOW_DAYS = 90
 DEMOTE_P = 0.20  # of the 90-day window alone (flat prior), as the kill line
 SAMPLES = 2_000
@@ -345,6 +351,7 @@ class State:
     closed: int  # closed entries
     trade_days: int  # distinct decision days among them: the unit of evidence
     days_running: int
+    forward_p_edge: float = 0.5  # P(mean net > 0) of the forward record alone (flat prior)
 
 
 def rule_state(
@@ -361,25 +368,29 @@ def rule_state(
     for k, day in enumerate(unique_days, start=1):
         seen = closed.iloc[: int(np.searchsorted(days, day, side="right"))]
         on = EPOCH + timedelta(days=int(day))
-        if k >= KILL_MIN_TRADE_DAYS and update(prior, seen, horizon)["p_edge"] < KILL_P:
-            post = update(prior, seen, horizon)
-            return State(KILLED, on, post, len(seen), k, days_running)
+        if k >= KILL_MIN_TRADE_DAYS:
+            post, alone = update(prior, seen, horizon), update(FLAT, seen, horizon)["p_edge"]
+            if post["p_edge"] < KILL_P or alone < FORWARD_KILL_P:
+                return State(KILLED, on, post, len(seen), k, days_running, alone)
         if promoted_on is not None and on >= promoted_on:
             first = int(np.searchsorted(days, day - DEMOTE_WINDOW_DAYS, side="right"))
             if update(FLAT, seen.iloc[first:], horizon)["p_edge"] < DEMOTE_P:
                 post = update(prior, seen, horizon)
-                return State(DEMOTED, on, post, len(seen), k, days_running)
+                alone = update(FLAT, seen, horizon)["p_edge"]
+                return State(DEMOTED, on, post, len(seen), k, days_running, alone)
     post = update(prior, closed, horizon)
+    alone = update(FLAT, closed, horizon)["p_edge"]
     trade_days = len(unique_days)
     if promoted_on is not None:
-        return State(SIGNAL, promoted_on, post, len(closed), trade_days, days_running)
+        return State(SIGNAL, promoted_on, post, len(closed), trade_days, days_running, alone)
     ready = (
         trade_days >= PROMOTE_MIN_TRADE_DAYS
         and days_running >= PROMOTE_MIN_DAYS
         and post["p_edge"] >= PROMOTE_P
+        and alone >= PROMOTE_P
     )
     state = READY if ready else CANDIDATE
-    return State(state, None, post, len(closed), trade_days, days_running)
+    return State(state, None, post, len(closed), trade_days, days_running, alone)
 
 
 def states(
@@ -776,6 +787,7 @@ def status_document(
                 "registered_p_edge": r["posterior"]["p_edge"],
                 "registered_p_hit": r["posterior"]["p_hit"],
                 **{f"post_{k}": v for k, v in s.posterior.items()},
+                "forward_p_edge": s.forward_p_edge,
                 "history_events": r["history"]["events"],
                 "history_mean_net": r["history"]["mean_net"],
                 "history_hit_rate": r["history"]["hit_rate"],

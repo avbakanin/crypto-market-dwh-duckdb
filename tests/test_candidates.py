@@ -219,6 +219,28 @@ def test_gate_6_needs_trades_days_and_probability_before_promotion() -> None:
     assert signal.state == candidates.SIGNAL
 
 
+def test_gate_6_readiness_needs_the_forward_record_alone_too() -> None:
+    # A weak forward edge: the registration prior carries it past 0.95, the record alone not.
+    rng = np.random.default_rng(1)
+    weak = closed_trades(list(0.005 + rng.normal(0, 0.04, 120)), date(2026, 12, 1))
+    state = candidates.rule_state(registration(), weak, date(2027, 6, 1), None)
+    assert state.posterior["p_edge"] >= candidates.PROMOTE_P
+    assert state.forward_p_edge < candidates.PROMOTE_P
+    assert state.state == candidates.CANDIDATE
+
+
+def test_gate_6_kills_on_the_forward_record_alone_under_a_strong_prior() -> None:
+    # The prior of a real registration (mean 5.5 %, sd 1.4 %) still reads P 0.61 at the
+    # 20th trade day of a -3 % record; the record alone is far below 0.05.
+    strong = registration() | {"posterior": PRIOR | {"mean": 0.055, "sd": 0.0139}}
+    rng = np.random.default_rng(1)
+    losing = closed_trades(list(-0.03 + rng.normal(0, 0.12, 120)), date(2026, 12, 1))
+    state = candidates.rule_state(strong, losing, date(2027, 6, 1), None)
+    assert state.state == candidates.KILLED and state.since == date(2026, 12, 20)
+    assert state.posterior["p_edge"] > candidates.KILL_P
+    assert state.forward_p_edge < candidates.FORWARD_KILL_P
+
+
 def test_gate_7_demotes_a_signal_whose_last_90_days_lose() -> None:
     nets = [0.03] * 120 + [-0.06] * 60
     trades = closed_trades(nets, date(2026, 12, 1))
