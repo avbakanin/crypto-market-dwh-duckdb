@@ -34,7 +34,7 @@ number of rules ever tested is counted, and the corrections use it.
 
 | # | Gate | Data | Kind | Passes when |
 |---|---|---|---|---|
-| 1 | Discovery | 2020-01 .. 2023-06 | filter | events >= 30 on >= 15 distinct days; mean net > 0; MAE p90 above the leverage stop |
+| 1 | Discovery | 2020-01 .. 2023-06 | filter | events >= 30 on >= 15 distinct days; mean net > 0; MAE p10 above the leverage stop |
 | 2 | Robustness | same | filter | neighbouring thresholds keep the sign (a plateau, not a peak); every year of the period non-negative or too few events; no single contract or day > 20 % of the profit; still > 0 at 2x costs |
 | 3 | Validation | 2023-07 .. 2025-06 | evidence | mean net > 0 with a block bootstrap by date (events cluster on days: effective N is days, not events); Benjamini-Hochberg over every rule that reached gate 3, cumulative across grammar versions |
 | 4 | Matched placebo | 2020 .. 2025-06 | evidence | beats random entries of the same contracts, months and market regime (the existing placebo protocol), not just zero |
@@ -65,7 +65,7 @@ used only from gate 6 on, as part of the forward record, never for selection.
   new survivors as paper versions (append-only, hashed). Daily: gate 6/7 bookkeeping for
   every registered rule, from the 00:07 run, like the forward test.
 - Telegram: an entry carries the rule, side, horizon, probability, expected net return
-  and MAE p90; "CANDIDATE" until gate 6 is passed. Promotion to "SIGNAL" needs the
+  and MAE p10; "CANDIDATE" until gate 6 is passed. Promotion to "SIGNAL" needs the
   owner's confirmation.
 - Tables: `research` results in `data/research/`, the journal in `data/signals/`
   (not a cache, backed up), dbt staging and marts over both, a dashboard tab with the
@@ -77,12 +77,12 @@ The owner trades; the system finds situations, matches today's contracts to them
 after the daily close and reports what history says. No orders.
 
 - Entry message (rules past gate 5): contract, situation (the rule in words), side,
-  horizon; historical cases, hit rate, median and mean net return; MAE p90 (the
+  horizon; historical cases, hit rate, median and mean net return; MAE p10 (the
   leverage that would have survived, a stop beyond it) and MFE median (a target);
   book depth at +-1 % and the position size that keeps slippage small; the probability
   after corrections; CANDIDATE or SIGNAL.
 - The daily screener (untested situations) gets the same history per line: cases,
-  median net return, hit rate, MAE p90, marked "untested".
+  median net return, hit rate, MAE p10, marked "untested".
 - Trader's tools: stop and target from MAE / MFE, leverage survival, size from
   volatility and depth, holding horizon. Classic indicators (RSI, breakouts, distance
   from moving averages) enter the grammar as features, tested like any other.
