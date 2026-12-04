@@ -211,7 +211,7 @@ with Airflow's own interpreter.
 | [mcp_server/](mcp_server/) | local read-only MCP server for Claude Desktop: today's morning, candidates, monitor, DQ, one coin ([docs/mcp.md](docs/mcp.md)) |
 | [analysis/](analysis/) | the findings report; comparisons with the Snowflake baseline and export; landing zone fingerprint |
 | [tests/](tests/), [tests_airflow/](tests_airflow/) | Python tests; DAG and alert tests |
-| [docs/](docs/) | findings, data quality report, source notes, Snowflake baseline and the port's comparisons |
+| [docs/](docs/) | findings, data quality report, source notes, Snowflake baseline and the port's comparisons; user guide for the daily messages, dashboard and MCP (Russian): [docs/user_guide_ru.md](docs/user_guide_ru.md) |
 
 ## Footprint
 
