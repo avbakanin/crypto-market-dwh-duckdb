@@ -7,6 +7,9 @@
 3. Today, if not logged and before its entry: check today's features are complete, load
    (or train once and freeze) the block's model, decide every version, write the day's
    file, send it to Telegram.
+4. A model trained by this run is refitted from its saved panel (signals.models.verify);
+   a refit that differs is a ❌ message, the day's decisions stand (the model file is the
+   record). After the message: the check takes a fit's time, the entry does not wait.
 Exit 0 when a file was written, the nothing-new code when today was already logged,
 1 when the features are not ready or the log is broken (the next run comes after the entry
 and logs the day as missed: a late decision would see the entry price).
@@ -157,6 +160,8 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
 
     features, context, performance = read_day(args.warehouse, day)
     history = journal.read_all(log_dir)
+    block = registry.block_start(day)
+    untrained = [v for v in model_versions() if not model_file(models_dir, v, block).exists()]
     try:
         decisions = decide_today(day, features, history, models_dir, args.warehouse)
     except (daily.DataNotReady, models.ModelError) as error:
@@ -172,7 +177,35 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
     if not args.no_telegram:
         notes = notify.context_notes(decisions, features)
         notify.send(notify.day_message(day, decisions, sha, context, performance, notes))
+    for version in untrained:
+        if model_file(models_dir, version, block).exists():
+            check_new_model(models_dir, version, block, args.no_telegram)
     return 0
+
+
+def model_versions() -> list[registry.ForwardVersion]:
+    """One version per model key: versions of a key share the model."""
+    return list({v.model_key: v for v in reversed(registry.VERSIONS)}.values())
+
+
+def model_file(models_dir: Path, version: registry.ForwardVersion, block: date) -> Path:
+    return models.model_path(models_dir, version.model_key, block)
+
+
+def check_new_model(
+    models_dir: Path, version: registry.ForwardVersion, block: date, no_telegram: bool
+) -> None:
+    name = model_file(models_dir, version, block).name
+    try:
+        problems = models.verify(models_dir, version, block)
+    except Exception as error:  # the check must not hide behind a crash
+        problems = [f"the check failed: {type(error).__name__}: {error}"]
+    if not problems:
+        print(f"{name}: reproduced from its panel")
+        return
+    print(f"ERROR: {name} not reproduced from its panel: " + "; ".join(problems))
+    if not no_telegram:
+        notify.send(notify.model_check_message(name, problems))
 
 
 if __name__ == "__main__":

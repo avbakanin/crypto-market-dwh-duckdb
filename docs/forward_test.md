@@ -45,7 +45,10 @@ fitted on the holdout. Either version changes only as a new version with a new n
   0.6 s), and the model is fitted from that file as read back; the model file records its
   SHA-256 as `train_panel_sha256`. `python -m signals.models --verify <block>` refits the
   model from the panel and must reproduce the model file's SHA-256 (in the pipeline's image:
-  the LightGBM version is part of the result). The backup keeps the panel as write-once.
+  the LightGBM version is part of the result). The `signals` task runs the same check
+  itself right after it trains a block's model, once the day's message is out (~13 s): a
+  refit that differs, or a check that crashes, is a ❌ message, and the day's decisions
+  stand (the model file is the record). The backup keeps the panel as write-once.
   `lgbm_h14_2026-11-29.json` predates this and has no panel: its fit cannot be reproduced
   (note 156), only its scores, which the log's top-5 recompute.
 - **Log:** `data/signals/log/<D>.json`, one file per day with every version's decision

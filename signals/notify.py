@@ -124,6 +124,14 @@ def missed_message(days: list[date]) -> str:
     )
 
 
+def model_check_message(name: str, problems: list[str]) -> str:
+    return (
+        f"❌ PAPER TEST - new model {name} is not reproduced from its training panel. "
+        "Today's decisions stand; look before the next block.\n"
+        + "\n".join(f"• {p}" for p in problems)
+    )
+
+
 def send(text: str) -> None:
     """Through the DAG's alert channel (dags/alerting/channels.py, standard library only)."""
     dags = str(PROJECT_ROOT / "dags")

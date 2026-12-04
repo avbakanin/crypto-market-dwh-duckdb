@@ -302,6 +302,65 @@ def test_run_refuses_a_broken_log(tmp_path: Path, wired) -> None:
     assert signals_run.main(["--signals-dir", str(tmp_path)], clock(at(DAY, 0, 20))) == 1
 
 
+# --- the check of a model trained by the run -------------------------------------------
+
+
+@pytest.fixture
+def trains(wired, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """ensure() writes the block's model file, as a first run of a block does."""
+    checked: list[str] = []
+    result: dict = {"problems": []}
+
+    def ensure(models_dir: Path, version, block, loader):
+        models.model_path(models_dir, version.model_key, block).parent.mkdir(exist_ok=True)
+        models.model_path(models_dir, version.model_key, block).touch()
+        return fake_model({"C05USDT": 0.4}, {})
+
+    def verify(models_dir: Path, version, block):
+        checked.append(version.model_key)
+        if isinstance(result["problems"], Exception):
+            raise result["problems"]
+        return result["problems"]
+
+    monkeypatch.setattr(signals_run.models, "ensure", ensure)
+    monkeypatch.setattr(signals_run.models, "verify", verify)
+    return wired[0], checked, result
+
+
+def test_a_model_trained_by_the_run_is_checked_once_after_the_message(
+    tmp_path: Path, trains
+) -> None:
+    sent, checked, _ = trains
+    assert signals_run.main(["--signals-dir", str(tmp_path)], clock(at(DAY, 0, 20))) == 0
+    assert checked == ["lgbm_h14"]  # both versions share the model: one check
+    assert len(sent) == 1 and "PAPER TEST" in sent[0]  # a passed check sends nothing
+
+
+def test_a_model_not_reproduced_is_an_alert_and_the_day_stands(tmp_path: Path, trains) -> None:
+    sent, _, result = trains
+    result["problems"] = ["lgbm_h14_2026-11-29.json: the refit from the panel differs"]
+    assert signals_run.main(["--signals-dir", str(tmp_path)], clock(at(DAY, 0, 20))) == 0
+    assert journal.logged_days(tmp_path / "log") == [DAY]
+    assert "PAPER TEST" in sent[0]  # the day's message first
+    assert sent[1].startswith("❌") and "refit from the panel differs" in sent[1]
+
+
+def test_a_crashing_check_is_an_alert_too(tmp_path: Path, trains) -> None:
+    sent, _, result = trains
+    result["problems"] = ValueError("bad parquet")
+    assert signals_run.main(["--signals-dir", str(tmp_path)], clock(at(DAY, 0, 20))) == 0
+    assert "the check failed: ValueError: bad parquet" in sent[1]
+
+
+def test_a_model_already_frozen_is_not_checked_again(tmp_path: Path, trains) -> None:
+    _, checked, _ = trains
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    models.model_path(models_dir, "lgbm_h14", DAY).touch()
+    assert signals_run.main(["--signals-dir", str(tmp_path)], clock(at(DAY, 0, 20))) == 0
+    assert checked == []
+
+
 # --- frozen models ----------------------------------------------------------------------
 
 
