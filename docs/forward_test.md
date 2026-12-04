@@ -45,6 +45,8 @@ fitted on the holdout. Either version changes only as a new version with a new n
   day's hash (an outside, timestamped copy).
 - **Telegram:** every message starts with "PAPER TEST" and carries the research numbers,
   the forward results so far, the data and DQ state and the log hash.
+  A picked coin up more than 100 % in 7 days (`ret_7d`) or hedged above x2 BTC gets a
+  `⚠️ context` line: text only, neither the models nor the log see it.
 
 ## Outcomes and results
 

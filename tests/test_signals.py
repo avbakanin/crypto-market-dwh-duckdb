@@ -388,6 +388,32 @@ def test_day_message_marks_the_paper_test_and_quotes_the_hash() -> None:
     assert "(no BTCUSDT hedge: beta <= 0)" in unhedged and "x0.00" not in unhedged
 
 
+def test_context_notes_flag_outlier_picks_once_per_coin() -> None:
+    hedged = {
+        **trade(AS_IS.name, "C05USDT"), "hedge_symbol": "BTCUSDT", "hedge_ratio": 2.83,
+        "hedge_side": "short", "horizon_days": 14, "exit_time": "2026-12-18T01:00:00+00:00",
+    }  # fmt: skip
+    risk = {**hedged, "version": "risk"}  # the same coin from the second version
+    plain = {**trade(AS_IS.name, "C06USDT"), "hedge_ratio": 1.2, "hedge_symbol": "BTCUSDT"}
+    edge = {**trade(AS_IS.name, "C07USDT"), "hedge_ratio": 2.0, "hedge_symbol": "BTCUSDT"}
+    skipped = {"version": "x", "status": journal.NO_TRADE, "reason": "max_open"}
+    features = pd.DataFrame(
+        {"symbol": ["C05USDT", "C06USDT", "C07USDT"], "ret_7d": [5.59, 0.4, 1.0]}
+    )
+    notes = notify.context_notes([hedged, risk, plain, edge, skipped], features)
+    assert notes == [
+        "⚠️ context C05USDT: 7d return +559% (> +100%); hedge x2.83 > x2: the BTCUSDT leg "
+        "outweighs the coin - an outlier pick, the model is unchanged"
+    ]  # C07USDT sits on both lines: not past them
+    pumped = notify.context_notes([plain], features.assign(ret_7d=[0, 1.5, 0]))
+    assert pumped == ["⚠️ context C06USDT: 7d return +150% (> +100%) - an outlier pick, "
+                      "the model is unchanged"]  # fmt: skip
+    assert notify.context_notes([plain], features.iloc[:0]) == []  # no features: no note
+    text = notify.day_message(DAY, [hedged], "ab" * 32, {"members": 100}, [], notes)
+    lines = text.splitlines()
+    assert lines[2].startswith("⚠️ context C05USDT") and lines[3] == notify.RESEARCH_NOTE
+
+
 def test_performance_lines_read_null_counts_as_zero() -> None:
     empty = {"version": "v", "closed_trades": float("nan"), "open_trades": None}
     assert notify.performance_line(empty) == "v: no closed trade yet (0 open)"

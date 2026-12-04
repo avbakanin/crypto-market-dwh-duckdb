@@ -8,6 +8,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+
 from signals import journal, registry
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +18,9 @@ RESEARCH_NOTE = (
     "research: walk-forward 2022-25H1 +3.4 %/trade (Holm p 0.012); "
     "holdout 2025-07..2026-11 +0.65 %, p 0.42 - not confirmed"
 )
+# Context only, the models do not see it: a pick past these is an outlier worth a look.
+EXTREME_RET_7D = 1.0  # +100 % in 7 days
+EXTREME_HEDGE = 2.0  # the BTC leg outweighs the coin
 
 
 def local(moment: datetime) -> str:
@@ -43,6 +48,30 @@ def describe(decision: dict[str, Any]) -> str:
     return text
 
 
+def context_notes(decisions: list[dict[str, Any]], features: pd.DataFrame) -> list[str]:
+    """A line per picked coin past +100 % in 7 days or with a hedge above x2 (text only)."""
+    ret_7d = features.set_index("symbol")["ret_7d"] if len(features) else pd.Series(dtype=float)
+    notes: dict[str, list[str]] = {}
+    for d in decisions:
+        if d["status"] != journal.TRADE:
+            continue
+        flags = notes.setdefault(d["symbol"], [])
+        ret = ret_7d.get(d["symbol"])
+        if ret is not None and ret == ret and ret > EXTREME_RET_7D:
+            flags.append(f"7d return {ret:+.0%} (> +{EXTREME_RET_7D:.0%})")
+        if (d.get("hedge_ratio") or 0) > EXTREME_HEDGE:
+            flags.append(
+                f"hedge x{d['hedge_ratio']:.2f} > x{EXTREME_HEDGE:.0f}: the {d['hedge_symbol']} "
+                "leg outweighs the coin"
+            )
+        notes[d["symbol"]] = list(dict.fromkeys(flags))
+    return [
+        f"⚠️ context {symbol}: {'; '.join(flags)} - an outlier pick, the model is unchanged"
+        for symbol, flags in notes.items()
+        if flags
+    ]
+
+
 def count(value: Any) -> int:
     """A count from the mart: NULL (NaN or None in the frame) is 0."""
     return 0 if value is None or value != value else int(value)
@@ -64,10 +93,12 @@ def day_message(
     sha256: str,
     context: dict[str, Any],
     performance: list[dict[str, Any]],
+    notes: list[str] | None = None,
 ) -> str:
     lines = [
         f"📝 PAPER TEST - signals of {day} (entry {local(journal.entry_time(day))})",
         *[describe(d) for d in sorted(decisions, key=lambda d: d["version"])],
+        *(notes or []),
         RESEARCH_NOTE,
     ]
     lines += [f"forward: {performance_line(row)}" for row in performance]

@@ -170,7 +170,8 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
     sha = journal.write_day(log_dir, day, decisions, prev_hash, now, context)
     print(f"logged {day}: " + "; ".join(notify.describe(d) for d in decisions))
     if not args.no_telegram:
-        notify.send(notify.day_message(day, decisions, sha, context, performance))
+        notes = notify.context_notes(decisions, features)
+        notify.send(notify.day_message(day, decisions, sha, context, performance, notes))
     return 0
 
 

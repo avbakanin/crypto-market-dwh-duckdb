@@ -266,6 +266,52 @@ def test_section_quotes_history_tools_and_size(tmp_path: Path) -> None:
     assert "2026-11-30 01:00 UTC" in text
 
 
+def test_rules_on_shared_coins_are_one_bet(tmp_path: Path) -> None:
+    def rule(name: str, side: str, symbols: list[str], picker: bool = False) -> tuple:
+        reg = {**registration(), "hash": name, "text": f"{name} > q90 -> {side} 7d",
+               "definition": {**registration()["definition"], "side": side}}  # fmt: skip
+        if picker:
+            reg["history"] = {**HISTORY, "mean_excess": 0.03}
+        entries = [{"symbol": f"{s}USDT", "turnover_rank": int(s[1:])} for s in symbols]
+        logged = {
+            "hash": name, "status": "entries", "entries": entries, "side": side,
+            "horizon_days": 7, "p_edge": 0.99, "p_hit": 0.6, "state": "candidate",
+        }  # fmt: skip
+        return reg, logged
+
+    rules = [
+        rule("ra", "long", ["S1", "S2", "S3"]),
+        rule("rb", "short", ["S2"]),  # the other side: a bet of its own
+        rule("rc", "long", ["S9", "S5"]),  # joins ra through rd: transitive
+        rule("rd", "long", ["S3", "S5", "S2"]),
+        rule("re", "long", ["S7"]),  # no shared coin
+    ]
+    registry, document = [r[0] for r in rules], {"rules": [r[1] for r in rules]}
+    state = candidates.State(candidates.CANDIDATE, None, PRIOR, 0, 0, 1)
+    current = {r["hash"]: state for r in registry}
+    groups = candidates.bets(document["rules"], {r["hash"]: r for r in registry})
+    assert [[r["hash"] for r in g] for g in groups] == [["ra", "rc", "rd"], ["rb"], ["re"]]
+    text = candidates.section(date(2026, 12, 4), registry, document, current, {})
+    blocks = text.split("\n\n")
+    assert len(blocks) == 4  # the head and three bets
+    assert blocks[1].startswith(
+        "3 rules = one bet on a market rebound: LONG, 5 coins; the most traded - "
+        "S1USDT (#1, no book depth), S2USDT (#2, no book depth), S3USDT (#3, no book depth)"
+    )
+    assert "in all" not in blocks[1]  # no coin common to all three
+    assert blocks[1].count("\n• ") == 3 and "ra > q90 · 7d · CANDIDATE: P >0.99" in blocks[1]
+    assert "(<= 6x)" in blocks[1] and "; 3 coins; forward 0 t.d." in blocks[1]
+    assert "-> SHORT 7d" in blocks[2] and "-> LONG 7d" in blocks[3]  # alone: the full block
+    # Two coin pickers sharing coins: one bet, but not on the market; the common coins listed.
+    pickers = [rule("pa", "long", ["S1", "S2"], True), rule("pb", "long", ["S2", "S4"], True)]
+    text = candidates.section(
+        date(2026, 12, 4), [r[0] for r in pickers], {"rules": [r[1] for r in pickers]},
+        {"pa": state, "pb": state}, {},
+    )  # fmt: skip
+    assert "2 rules = one bet on the same coins: LONG, 3 coins" in text
+    assert "  in all 2: S2USDT\n" in text
+
+
 def test_leverage_survives_the_mae() -> None:
     assert candidates.leverage(-0.143) == 6
     assert candidates.leverage(-0.0) == candidates.MAX_LEVERAGE

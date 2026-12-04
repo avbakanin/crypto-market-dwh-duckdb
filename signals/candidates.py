@@ -621,6 +621,63 @@ def rule_block(registration: dict, logged: dict, state: State, depth: dict[str, 
     )
 
 
+def bets(logged: list[dict], by_hash: dict[str, dict]) -> list[list[dict]]:
+    """Today's rules with entries, joined into one bet when they trade the same side and
+    share a coin (transitively); a rule on an instrument stays alone. In log order."""
+    groups: list[tuple[str | None, set[str], list[dict]]] = []
+    for rule in logged:
+        side = by_hash[rule["hash"]]["definition"]["side"]
+        coins = {e["symbol"] for e in rule["entries"]}
+        if rule.get("instrument"):
+            groups.append((None, coins, [rule]))
+            continue
+        joined = [g for g in groups if g[0] == side and g[1] & coins]
+        rest = [g for g in groups if not any(g is j for j in joined)]
+        members = [r for g in joined for r in g[2]] + [rule]
+        merged = (side, coins.union(*(g[1] for g in joined)), members)
+        groups = rest + [merged]
+    order = {r["hash"]: i for i, r in enumerate(logged)}
+    ordered = [sorted(g[2], key=lambda r: order[r["hash"]]) for g in groups]
+    return sorted(ordered, key=lambda g: order[g[0]["hash"]])
+
+
+def bet_block(
+    registrations: list[dict], logged: list[dict], states: list[State], depth: dict[str, float]
+) -> str:
+    """Several rules that fired on the same coins: one position, not several bets."""
+    side = registrations[0]["definition"]["side"]
+    coins: dict[str, dict] = {}
+    for rule in logged:
+        coins |= {e["symbol"]: e for e in rule["entries"]}
+    ranked = sorted(coins.values(), key=lambda e: (e["turnover_rank"], e["symbol"]))
+    shown = ", ".join(entry_line(e, depth) for e in ranked[:MARKET_SHOWN])
+    if side in ("long", "short") and all(is_market_timing(r["history"]) for r in registrations):
+        what = f"one bet on a market {'rebound' if side == 'long' else 'drop'}"
+    else:
+        what = "one bet on the same coins"
+    lines = [
+        f"{len(logged)} rules = {what}: {side_text(side)}, {len(ranked)} coins; "
+        f"the most traded - {shown}"
+    ]
+    common = set.intersection(*({e["symbol"] for e in r["entries"]} for r in logged))
+    if 0 < len(common) < len(ranked):
+        listed = [e["symbol"] for e in ranked if e["symbol"] in common]
+        more = f" +{len(listed) - ENTRIES_SHOWN} more" if len(listed) > ENTRIES_SHOWN else ""
+        lines.append(f"  in all {len(logged)}: {', '.join(listed[:ENTRIES_SHOWN])}{more}")
+    for registration, rule, state in zip(registrations, logged, states, strict=True):
+        history, post = registration["history"], state.posterior
+        lines.append(
+            f"• {registration['text'].split(' -> ')[0]} · "
+            f"{registration['definition']['horizon']}d · {state.state.upper()}: "
+            f"P {probability(post['p_edge'])}, hit ~{post['p_hit']:.0%}, expected "
+            f"{pct(post['mean'])}; history {history['events']:,} cases, mean "
+            f"{pct(history['mean_net'])}; stop MAE p10 {pct(history['mae_p10'], '.0%')} "
+            f"(<= {leverage(history['mae_p10'])}x), target MFE {pct(history['mfe_median'], '+.0%')}"
+            f"; {len(rule['entries'])} coins; forward {state.trade_days} t.d."
+        )
+    return "\n".join(lines)
+
+
 def section(
     day: date,
     registry: list[dict],
@@ -639,7 +696,12 @@ def section(
     if not logged:
         followed = sum(r["status"] != INACTIVE for r in document["rules"])
         return f"{head}\nno entries today ({followed} rules followed)."
-    blocks = [rule_block(by_hash[r["hash"]], r, current[r["hash"]], depth) for r in logged]
+    blocks = [
+        rule_block(by_hash[g[0]["hash"]], g[0], current[g[0]["hash"]], depth)
+        if len(g) == 1
+        else bet_block([by_hash[r["hash"]] for r in g], g, [current[r["hash"]] for r in g], depth)
+        for g in bets(logged, by_hash)
+    ]
     return "\n\n".join([head, *blocks])
 
 
