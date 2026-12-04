@@ -17,7 +17,7 @@ REGIME = "alts_beat_btc_60d"
 
 def test_v3_adds_only_new_rules_and_older_ones_keep_their_hashes() -> None:
     v1, v2, v3 = grammar.rules(), grammar.rules_v2(), grammar.rules_v3()
-    assert grammar.grammar_rules() == v1 + v2 + v3
+    assert grammar.grammar_rules()[: len(v1) + len(v2) + len(v3)] == v1 + v2 + v3
     assert v1[0].hash == "8391b4eb144c647b"
     assert len(v3) == (4 + 33 * 4) * 4 * 4 == 2_176
     assert len({r.hash for r in v1 + v2 + v3}) == 15_872 + 13_440 + 2_176

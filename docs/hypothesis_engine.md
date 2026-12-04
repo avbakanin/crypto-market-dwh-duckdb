@@ -319,6 +319,64 @@ Fixed in advance:
   (val p 0.0053) and is no longer a survivor; registration is append-only, so its paper
   record continues and gate 6 decides. Ledger 31,536.
 
+## Grammar v4: one short mechanism, its own forward clock (pre-registered 2026-12-04)
+
+Written and committed before v4's first run (owner's decision of 2026-12-04). The ML model
+and all nine candidates are long and bet on the market: in a falling market they fail
+together. v4 is one independent bet, a short, so that its 183 days of gate 6 start now.
+The ban on extending the grammar is lifted for this one mechanism only.
+
+What the ledger already holds (31,488 records, 15,744 of them short, none past BH): 13,217
+shorts stop at gate 1 (mean 10,723, MAE 1,503, events 990), 2,275 at gate 2 (neighbour
+1,170, year 901, concentration 329), 126 reach gate 3 (best p 0.009). Funding, premium,
+OI, L/S and the factor ranks were tested alone (q10 / q20 / q80 / q90) and in pairs (q20 /
+q80) on both sides, with and without the BTC hedge; none is repeated, at any threshold.
+The closest: `ret_7d > q80 / q90 -> short` loses 0.6-7.9 % per trade in discovery
+(ordinary pumps keep going), and every short pair of a high `ret_7d` with funding, premium
+or `ret_1d` fails gate 1 on the mean.
+
+Mechanisms, chosen for a structure v1-v3 cannot express:
+- rare extremes: `ret_7d > q99` or `> q99.5` alone. The far tail is outside v1-v3's grid
+  (q95 at most) and is another population: blow-off tops, not ordinary momentum. q99.5 of
+  the pooled discovery history is about +93 %, the "+100 %" of the idea, kept as a point-in-
+  time quantile (an absolute level would not adapt to the market's volatility). Neighbours
+  for gate 2 on an extreme grid: q98 / q99 / q99.5 / q99.9;
+- a sequence of three states at once (v1-v3 combine at most two features): a pump
+  (`ret_7d > q90 / q95`), a reversal that has begun (`ret_1d < q20 / q10`) and funding
+  still overheated (`funding_1d > q80 / q90`: the last day's funding, new to the grammar;
+  v1 has its 7-day mean and 30-day z). q80 of `funding_1d` is just above the 0.01 % per 8 h
+  default, q90 about 4.5 times it. Neighbours on the usual tails.
+- not chosen: a market-neutral basket (long the top, short the bottom of a factor rank).
+  It is v2's rank tails with the BTC hedge replaced by the opposite tail, already priced
+  (best gate-3 p 0.06 for `rank_funding_7d`, 0.10 for `rank_ret_7d`), and it needs
+  portfolio labels and a new kind of candidate.
+
+Fixed in advance:
+- sides `short` and `short_hedged` (the v2 hedge: + BTCUSDT x beta_btc_30d), horizons 1 / 3 /
+  7 / 14, no core filter (pumps happen outside the top 50; the universe is the top 100 by
+  turnover, event costs from the book or the sqrt model as before): (2 + 2 x 2 x 2) x 2 x 4
+  = 80 rules, each in the ledger; cumulative grammar 31,568;
+- point-in-time history: `ret_7d`, `ret_1d`, `funding_1d` (`int_um__features_daily`, days
+  <= D-1) from 2020-02-01, filled on more than 99.97 % of rows every year. Liquidations are
+  not used (months of history only). Event counts from features alone (no label read),
+  thresholds of the pooled discovery: q99 1,011 events on 429 days in discovery and 796 on
+  350 in validation, q99.5 506 / 292 and 416 / 219, the sequences 116-751 events on 52-221
+  days and 58-420 on 37-166: every rule can meet gate 1's 30 events on 15 days;
+- gates 1-5 unchanged: periods, the 3x MAE p10 stop (a short after a +100 % pump can run
+  further: if its p10 breaches the stop, it is not tradeable at 3x and fails, not rescued),
+  the year check (the 2021 alt season is in discovery: a pump short must not lose there),
+  2x costs, BH at 5 % over every rule of every version that reached gate 3, the placebo
+  within (contract, month, BTC regime), Jaccard;
+- concentration, decided for rare events: the 20 % share per contract and per day of the
+  summed net is not relaxed. A short of pumps whose profit comes from a few unwinds (a FIGHT
+  after +559 %) is a handful of trades, not a mechanism; q99's ~1,000 discovery events pass
+  only when the profit spreads over coins and days;
+- outcome: a survivor registers as a paper candidate the usual way (gates 6-7, its own
+  trade-day count, Telegram, the Candidates tab, MCP). If nothing survives, it is recorded
+  here and there is no second pass at shorts (no v5 re-slice of the same idea). The
+  2027-06-30 checkpoint stands: no READY model or candidate by then, the project freezes as
+  research.
+
 ## Order of work
 
 1. Book depth loaded; features of the new data in `int_um__features_daily` (or a

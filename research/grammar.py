@@ -34,6 +34,15 @@ short of alts be judged inside the regime it needs, which both fixed periods con
 Rules, symmetric (both tails, every side): the regime alone and the regime x the v1
 contract features and the factors, all within the core universe. A rule with this regime
 also needs >= 60 decision days of its regime leg in each period (research/engine.py).
+
+Grammar v4 (2026-12-04, pre-registered in docs/hypothesis_engine.md before its run): one
+short mechanism with its own forward clock, built differently from the v1-v3 tails, on
+the short and hedged short sides only, no core filter (pumps happen outside the top 50):
+- rare extremes: a 7-day pump beyond q99 or q99.5 of its pooled history (q99.5 is about
+  +100 %), with neighbours on the extreme grid q98 / q99 / q99.5 / q99.9;
+- a sequence of states, three legs: a pump (7-day return above q90 / q95), a reversal
+  that has begun (1-day return below q20 / q10) and funding still overheated (the last
+  day's funding above q80 / q90).
 """
 
 from __future__ import annotations
@@ -47,16 +56,19 @@ from itertools import combinations
 import numpy as np
 import pandas as pd
 
-GRAMMAR_VERSION = 3
+GRAMMAR_VERSION = 4
 THRESHOLD_METHOD = "pooled_history_before_month_v1"  # part of every rule's hash
 
 SIDES = ("long", "short")
 HEDGED_SIDES = ("long_hedged", "short_hedged")  # v2
 ALL_SIDES = SIDES + HEDGED_SIDES
+SHORT_SIDES = ("short", "short_hedged")  # v4
 HORIZONS = (1, 3, 7, 14)
 SINGLE_LEVELS = (0.10, 0.20, 0.80, 0.90)
 PAIR_LEVELS = (0.20, 0.80)
 LEVEL_GRID = (0.05, 0.10, 0.20, 0.30, 0.70, 0.80, 0.90, 0.95)  # low tail | high tail
+EXTREME_GRID = (0.98, 0.99, 0.995, 0.999)  # v4: the far high tail, its own neighbours
+THRESHOLD_LEVELS = LEVEL_GRID + EXTREME_GRID
 MIN_HISTORY_DAYS = 60  # decision days with a value before a threshold is defined
 
 # docs/features_and_labels.md: int_um__features_daily (days <= D-1) and
@@ -101,6 +113,12 @@ REGIME_V2 = (
 # enough regime days in each period (Settings.min_regime_days).
 REGIME_V3 = ("alts_beat_btc_60d",)
 BREADTH_MIN_MEMBERS = 20  # core members with a 60-day return, BTC excluded
+# Grammar v4: shorts of pumps (docs/hypothesis_engine.md, "Grammar v4").
+PUMP = "ret_7d"
+REVERSAL = "ret_1d"
+HEAT = "funding_1d"  # the last day's funding (D-1), not in v1-v3
+EXTREME_LEVELS = (0.99, 0.995)
+SEQUENCE_LEVELS = {PUMP: (0.90, 0.95), REVERSAL: (0.20, 0.10), HEAT: (0.80, 0.90)}
 # Per side: the label columns <name>_<h> of its net, MAE, MFE and round-trip cost
 # (research/engine.py reads them; hedged ones per unit of the coin's notional).
 SIDE_LABELS = {
@@ -130,7 +148,9 @@ class Condition:
     def text(self) -> str:
         if self.is_filter:
             return FILTERS[self.feature]
-        return f"{self.feature} {'<' if self.below else '>'} q{round(self.q * 100):02d}"
+        percent = round(self.q * 100, 1)
+        level = f"{percent:02.0f}" if percent == int(percent) else f"{percent:g}"
+        return f"{self.feature} {'<' if self.below else '>'} q{level}"
 
 
 CORE_FILTER = Condition(CORE, 1.0)
@@ -251,25 +271,47 @@ def rules_v3(horizons: tuple[int, ...] = HORIZONS) -> list[Rule]:
     ]
 
 
+def condition_sets_v4() -> list[tuple[Condition, ...]]:
+    """Grammar v4's condition sets: the rare 7-day pump alone, then the three-state
+    sequence (pump, reversal begun, funding still hot) on its grid."""
+    out = [(Condition(PUMP, q),) for q in EXTREME_LEVELS]
+    out += [
+        (Condition(PUMP, qp), Condition(REVERSAL, qr), Condition(HEAT, qh))
+        for qp in SEQUENCE_LEVELS[PUMP]
+        for qr in SEQUENCE_LEVELS[REVERSAL]
+        for qh in SEQUENCE_LEVELS[HEAT]
+    ]
+    return out
+
+
+def rules_v4(horizons: tuple[int, ...] = HORIZONS) -> list[Rule]:
+    return [
+        Rule(conditions, side, h)
+        for conditions in condition_sets_v4()
+        for side in SHORT_SIDES
+        for h in horizons
+    ]
+
+
 def regime_legs(conditions: tuple[Condition, ...]) -> tuple[Condition, ...]:
     """The legs whose regime must recur in both periods (grammar v3's regime)."""
     return tuple(c for c in conditions if c.feature in REGIME_V3)
 
 
 def grammar_rules() -> list[Rule]:
-    """The cumulative grammar: every rule of v1, v2 and v3."""
-    return rules() + rules_v2() + rules_v3()
+    """The cumulative grammar: every rule of v1 to v4."""
+    return rules() + rules_v2() + rules_v3() + rules_v4()
 
 
 def neighbours(conditions: tuple[Condition, ...]) -> list[tuple[Condition, ...]]:
     """The condition with one leg moved to an adjacent level of its tail (the robustness
-    gate's plateau check)."""
+    gate's plateau check). A level of the extreme grid moves on that grid."""
     low, high = LEVEL_GRID[:4], LEVEL_GRID[4:]
     out = []
     for i, c in enumerate(conditions):
         if c.is_filter:
             continue
-        tail = low if c.below else high
+        tail = EXTREME_GRID if c.q in EXTREME_GRID else low if c.below else high
         k = tail.index(c.q)
         for j in (k - 1, k + 1):
             if 0 <= j < len(tail):
@@ -321,7 +363,7 @@ class Thresholds:
 def thresholds(
     panel: pd.DataFrame,
     features: tuple[str, ...] = FEATURES,
-    levels: tuple[float, ...] = LEVEL_GRID,
+    levels: tuple[float, ...] = THRESHOLD_LEVELS,
     min_days: int = MIN_HISTORY_DAYS,
 ) -> Thresholds:
     """Point-in-time thresholds: for each month, the quantiles of every value of the feature
