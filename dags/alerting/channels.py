@@ -26,6 +26,10 @@ TELEGRAM_API = "https://api.telegram.org"
 MESSAGE_PREFIX = "[duckdb] "
 # Telegram's limit is 4096 characters; leave room for how it counts some emoji.
 MAX_TEXT = 4000
+# A longer text goes as several messages split at line ends (the morning message with its
+# market context reached 5,200 characters on 2026-12-04 and lost its end); beyond this
+# many parts the last one is cut.
+MAX_PARTS = 4
 TIMEOUT_S = 10.0
 PING_ATTEMPTS = 3
 PING_PAUSE_S = 5.0
@@ -48,17 +52,38 @@ def truncate(text: str, limit: int = MAX_TEXT) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def split_text(text: str, limit: int = MAX_TEXT, max_parts: int = MAX_PARTS) -> list[str]:
+    """Parts of at most `limit` characters, split after a line end; a single line longer
+    than the limit is cut. The last allowed part takes the rest, cut to the limit."""
+    parts: list[str] = []
+    current = ""
+    for line in text.splitlines(keepends=True):
+        if current and len(current) + len(line) > limit:
+            parts.append(current)
+            current = ""
+        current += line
+    parts.append(current)
+    if len(parts) > max_parts:
+        parts = parts[: max_parts - 1] + ["".join(parts[max_parts - 1 :])]
+    return [truncate(part.rstrip("\n"), limit) for part in parts]
+
+
 def send_telegram(
     text: str,
     env: Mapping[str, str] = os.environ,
     urlopen: Opener = urllib.request.urlopen,
 ) -> None:
     """Send plain text after MESSAGE_PREFIX (no parse mode: underscores in test names would
-    break Markdown)."""
+    break Markdown); a text over Telegram's limit goes as several messages, each with the
+    prefix, in order (split_text)."""
     token = _required(env, "TELEGRAM_BOT_TOKEN")
     chat_id = _required(env, "TELEGRAM_CHAT_ID")
     api = env.get("TELEGRAM_API_URL") or TELEGRAM_API
-    message = truncate(MESSAGE_PREFIX + text)
+    for part in split_text(text, MAX_TEXT - len(MESSAGE_PREFIX)):
+        _send(MESSAGE_PREFIX + part, token, chat_id, api, urlopen)
+
+
+def _send(message: str, token: str, chat_id: str, api: str, urlopen: Opener) -> None:
     body = {"chat_id": chat_id, "text": message, "disable_web_page_preview": True}
     request = urllib.request.Request(
         f"{api}/bot{token}/sendMessage",

@@ -179,14 +179,31 @@ def test_telegram_message_is_plain_text_to_the_configured_chat() -> None:
     assert body == {"chat_id": "42", "text": text, "disable_web_page_preview": True}
 
 
-def test_api_url_can_point_elsewhere_and_long_text_is_cut() -> None:
+def test_api_url_can_point_elsewhere_and_a_long_line_is_cut() -> None:
     opener = FakeOpener()
     channels.send_telegram("x" * 5000, {**ENV, "TELEGRAM_API_URL": "http://fake:8000"}, opener)
-    request = opener.requests[0]
+    (request,) = opener.requests
     assert request.full_url.startswith("http://fake:8000/bot")
     text = json.loads(request.data)["text"]
     assert len(text) == channels.MAX_TEXT and text.endswith("…")
     assert text.startswith("[duckdb] x")  # cut at the end: the prefix survives
+
+
+def test_a_long_text_goes_as_several_messages_split_at_line_ends() -> None:
+    opener = FakeOpener()
+    lines = [f"line {i:03d} " + "y" * 90 for i in range(60)]  # 60 x 99 = 5,940 characters
+    channels.send_telegram("\n".join(lines), ENV, opener)
+    texts = [json.loads(r.data)["text"] for r in opener.requests]
+    assert len(texts) == 2
+    assert all(t.startswith("[duckdb] ") and len(t) <= channels.MAX_TEXT for t in texts)
+    rejoined = "\n".join(t.removeprefix("[duckdb] ") for t in texts)
+    assert rejoined == "\n".join(lines)  # nothing lost, no line broken
+
+
+def test_split_text_caps_the_parts_and_cuts_the_last() -> None:
+    parts = channels.split_text("a\nbb\nccc\ndddd\n", limit=4, max_parts=2)
+    assert parts == ["a", "bb\n…"]
+    assert channels.split_text("", limit=4) == [""]
 
 
 @pytest.mark.parametrize("missing", ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"])
