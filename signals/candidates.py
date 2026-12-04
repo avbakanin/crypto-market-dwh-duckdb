@@ -597,6 +597,13 @@ def side_text(side: str) -> str:
     return f"{own.upper()} + {other.upper()} {grammar.HEDGE_SYMBOL} (beta)"
 
 
+def forward_alone(state: State) -> str:
+    """The forward record's own P (gate 6 reads it too), once it moves (MIN_UPDATE_DAYS)."""
+    if state.trade_days < MIN_UPDATE_DAYS:
+        return ""
+    return f", alone P {probability(state.forward_p_edge)}"
+
+
 def rule_block(registration: dict, logged: dict, state: State, depth: dict[str, float]) -> str:
     history, post = registration["history"], state.posterior
     side = side_text(registration["definition"]["side"])
@@ -636,7 +643,7 @@ def rule_block(registration: dict, logged: dict, state: State, depth: dict[str, 
             f"  stop beyond MAE p10 {pct(history['mae_p10'], '.0%')} (survives <= "
             f"{leverage(history['mae_p10'])}x) · target MFE median "
             f"{pct(history['mfe_median'], '+.0%')} · forward {state.trade_days} trade days "
-            f"closed since {registration['registered_on']}",
+            f"closed since {registration['registered_on']}{forward_alone(state)}",
             coins,
         ]
     )
@@ -722,6 +729,7 @@ def bet_block(
             f"{pct(history['mean_net'])}; stop MAE p10 {pct(history['mae_p10'], '.0%')} "
             f"(<= {leverage(history['mae_p10'])}x), target MFE {pct(history['mfe_median'], '+.0%')}"
             f"; {len(rule['entries'])} coins; forward {state.trade_days} t.d."
+            f"{forward_alone(state)}"
         )
     return "\n".join(lines)
 

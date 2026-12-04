@@ -618,6 +618,7 @@ def candidates_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
             c: percent
             for c in (
                 "post_p_edge",
+                "forward_p_edge",
                 "post_p_hit",
                 "post_mean_net",
                 "realized_mean_net",

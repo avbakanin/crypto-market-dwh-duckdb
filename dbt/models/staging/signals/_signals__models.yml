@@ -69,6 +69,10 @@ models:
                 values: [rule, btc, eth, top10]
       - name: post_p_edge
         data_tests: [not_null]
+      - name: forward_p_edge
+        description: >
+          P(mean net > 0) of the forward record alone (flat prior): gate 6 needs it >= 0.95
+          to be ready and kills below 0.05 after 20 trade days; 0.5 before 10 trade days.
 
   - name: stg_signals__candidate_entries
     description: >

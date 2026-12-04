@@ -386,6 +386,7 @@ MART_SCHEMAS: dict[str, pa.Schema] = {
             for c in (
                 "registered_p_edge",
                 "post_p_edge",
+                "forward_p_edge",
                 "post_p_hit",
                 "post_mean_net",
                 "history_mean_net",

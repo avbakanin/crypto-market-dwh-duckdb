@@ -163,6 +163,7 @@ OPTIONAL_COLUMNS: dict[str, frozenset[str]] = {
             "days_running",
             "registered_p_edge",
             "post_p_edge",
+            "forward_p_edge",
             "post_p_hit",
             "post_mean_net",
             "history_events",
@@ -874,7 +875,8 @@ def candidate_status(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> pd.D
         con,
         f"""
         SELECT rule_text, state, state_since, registered_on, days_running, entries_logged,
-               closed_trades, closed_trade_days, post_p_edge, post_p_hit, post_mean_net,
+               closed_trades, closed_trade_days, post_p_edge, forward_p_edge, post_p_hit,
+               post_mean_net,
                realized_mean_net,
                realized_hit_rate, history_events, history_mean_net, history_hit_rate,
                history_mean_excess

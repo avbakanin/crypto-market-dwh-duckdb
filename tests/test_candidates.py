@@ -288,6 +288,23 @@ def test_section_quotes_history_tools_and_size(tmp_path: Path) -> None:
     assert "2026-11-30 01:00 UTC" in text
 
 
+def test_section_quotes_the_forward_record_alone_once_it_moves() -> None:
+    entries = [{"symbol": "S1USDT", "turnover_rank": 1}]
+    document = {
+        "rules": [
+            {"hash": RULE.hash, "status": "entries", "entries": entries, "side": "long",
+             "horizon_days": 7, "p_edge": 0.99, "p_hit": 0.6, "state": "candidate"}
+        ]
+    }  # fmt: skip
+    day = date(2027, 2, 1)
+    early = candidates.State(candidates.CANDIDATE, None, PRIOR, 9, 9, 64, 0.97)
+    text = candidates.section(day, [registration()], document, {RULE.hash: early}, {})
+    assert "forward 9 trade days closed since 2026-11-29\n" in text and "alone" not in text
+    moved = candidates.State(candidates.CANDIDATE, None, PRIOR, 30, 30, 64, 0.634)
+    text = candidates.section(day, [registration()], document, {RULE.hash: moved}, {})
+    assert "forward 30 trade days closed since 2026-11-29, alone P 0.63\n" in text
+
+
 def test_rules_on_shared_coins_are_one_bet(tmp_path: Path) -> None:
     def rule(
         name: str, side: str, symbols: list[str], picker: bool = False, horizon: int = 7
