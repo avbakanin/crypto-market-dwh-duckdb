@@ -276,7 +276,8 @@ with Airflow's own interpreter.
 - **Determinism:** two full `dbt build` runs on the same RAW give equal fingerprints for
   every table except the append-only DQ journals (source note 127).
 - **Incremental = full:** the incremental hourly models were checked against a full
-  rebuild: 0 differing rows.
+  rebuild: 0 differing rows. The labels are checked once a month, read-only, between DAG
+  runs: `python -m research.check_labels` (exit 1 on any differing row).
 
 ## Repository
 

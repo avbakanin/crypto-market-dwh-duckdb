@@ -35,6 +35,10 @@ fitted on the holdout. Either version changes only as a new version with a new n
   `lgbm_h14_2026-11-29.json`, SHA-256 `ef26b803e3b7f51b63189e50db18b35d027502e1a80a8df495ab740e156eadf2`
   (223,790 member-days per side, decisions 2020-02-01 .. 2026-11-09). Its scores equal the
   research's own fit on the same rows (difference 0.0 on the real panel; note 141).
+  A retrain of a block on a later warehouse is not the same model (window statistics differ
+  by 1e-15 between builds and break exact rank ties; late archive metrics replace the API's;
+  note 156): the file is the model. A fit takes ~12 s in the pipeline's container with
+  0.9 GB peak (trial 2026-12-04), far inside the signals task's 20 minutes.
 - **Log:** `data/signals/log/<D>.json`, one file per day with every version's decision
   (trade with symbol, side, hedge, stop and the top 5 candidates; no trade and why; or
   missed). Written once, before the entry; each file holds the SHA-256 of the previous

@@ -67,6 +67,12 @@ Per (D, symbol, horizon), for members whose entry candle traded:
   member has a label for every covered horizon; MAE <= 0 <= MFE; cost within 14-500 bps;
   funding on every recent member day.
 - Warn: daily bars vs the archive's own daily candles (source note 139).
+- Once a month, locally: `python -m research.check_labels` compiles the full-refresh SQL,
+  runs it into a temporary table of a read-only connection (6 GiB, spills to a temp
+  directory; ~3 min) and compares it with the incremental table both ways (EXCEPT ALL).
+  It refuses to start within 45 minutes after or 15 before a DAG run (`--force` when the
+  DAG is paused). A difference: `dbt build --full-refresh --select fct_um_forward_returns`
+  between runs.
 
 ## Liquidations (collected from 2026-11-28, not a feature yet)
 
