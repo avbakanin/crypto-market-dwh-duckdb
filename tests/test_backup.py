@@ -69,3 +69,19 @@ def test_changed_write_once_rewritten_append_only_and_deleted_files_are_kept(
     assert "PROBLEM signals/log/2026-12-01.json: write-once file changed" in log
     assert "PROBLEM research/hypothesis_log.jsonl: append-only file rewritten" in log
     assert "PROBLEM signals/candidates/registry.jsonl: in the backup, missing" in log
+
+
+def test_a_training_panel_is_backed_up_once_and_never_overwritten(tmp_path: Path) -> None:
+    data, target = tmp_path / "data", tmp_path / "backup"
+    tree(data)
+    panel = data / "signals/models/lgbm_h14_2027-01-01_train.parquet"
+    panel.parent.mkdir(parents=True)
+    panel.write_bytes(b"PAR1 rows PAR1")
+    assert run(data, target) == 0
+    kept = target / "signals/models/lgbm_h14_2027-01-01_train.parquet"
+    assert kept.read_bytes() == b"PAR1 rows PAR1"
+    panel.write_bytes(b"PAR1 other rows PAR1")
+    assert run(data, target) == 1
+    assert kept.read_bytes() == b"PAR1 rows PAR1"
+    log = (target / backup.LOG_NAME).read_text(encoding="utf-8")
+    assert "lgbm_h14_2027-01-01_train.parquet: write-once file changed" in log

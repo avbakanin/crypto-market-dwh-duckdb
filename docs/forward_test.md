@@ -39,6 +39,15 @@ fitted on the holdout. Either version changes only as a new version with a new n
   by 1e-15 between builds and break exact rank ties; late archive metrics replace the API's;
   note 156): the file is the model. A fit takes ~12 s in the pipeline's container with
   0.9 GB peak (trial 2026-12-04), far inside the signals task's 20 minutes.
+- **Training panel** (from the block of 2027-01-01): the training rows are written once
+  before the model, to `<key>_<block>_train.parquet` beside it (decision date, symbol, the
+  design's ranks and market features, `nl_h` / `ns_h`; ~224k rows, 11.8 MB, written in
+  0.6 s), and the model is fitted from that file as read back; the model file records its
+  SHA-256 as `train_panel_sha256`. `python -m signals.models --verify <block>` refits the
+  model from the panel and must reproduce the model file's SHA-256 (in the pipeline's image:
+  the LightGBM version is part of the result). The backup keeps the panel as write-once.
+  `lgbm_h14_2026-11-29.json` predates this and has no panel: its fit cannot be reproduced
+  (note 156), only its scores, which the log's top-5 recompute.
 - **Log:** `data/signals/log/<D>.json`, one file per day with every version's decision
   (trade with symbol, side, hedge, stop and the top 5 candidates; no trade and why; or
   missed). Written once, before the entry; each file holds the SHA-256 of the previous

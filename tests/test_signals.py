@@ -351,6 +351,59 @@ def test_model_trains_on_labels_exiting_before_the_cut_and_is_frozen(
     again = models.ensure(tmp_path, AS_IS, DAY, lambda: pytest.fail("retrained"))
     assert again.sha256 == model.sha256
     pd.testing.assert_frame_equal(again.score(panel.tail(12)), scores)
+    # The training rows are kept beside the model, and the model refits from them.
+    rows_path = models.panel_path(tmp_path, "lgbm_h14", DAY)
+    assert document["train_panel_sha256"] == models.sha256_file(rows_path)
+    assert len(models.read_panel(rows_path)) == len(train)
+    assert models.verify(tmp_path, AS_IS, DAY) == []
+
+
+@pytest.fixture
+def small_fit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "LGBM_ROUNDS", 20)
+    monkeypatch.setattr(registry, "MIN_LABELLED_MEMBERS", 10)
+    monkeypatch.setitem(config.LGBM_PARAMS, "min_data_in_leaf", 20)
+
+
+def test_fitting_from_the_saved_panel_is_the_in_memory_fit(tmp_path: Path, small_fit) -> None:
+    panel = labelled_panel(120)
+    models.ensure(tmp_path, AS_IS, DAY, lambda: panel)
+    document = json.loads(models.model_path(tmp_path, "lgbm_h14", DAY).read_bytes())
+    del document["train_panel_sha256"]
+    # train() on the panel in memory gives the document the parquet round trip gives.
+    assert models.document_bytes(models.train(panel, AS_IS, DAY)) == models.document_bytes(document)
+
+
+def test_a_changed_panel_row_fails_the_check(tmp_path: Path, small_fit) -> None:
+    models.ensure(tmp_path, AS_IS, DAY, lambda: labelled_panel(120))
+    rows_path = models.panel_path(tmp_path, "lgbm_h14", DAY)
+    rows = models.read_panel(rows_path)
+    rows.loc[5, "nl_14"] += 0.5
+    rows_path.write_bytes(models.panel_bytes(rows))
+    problems = models.verify(tmp_path, AS_IS, DAY)
+    assert any("train_panel_sha256" in p for p in problems)
+    assert any("refit from the panel differs" in p for p in problems)
+    # main() exits 1 on the broken block and 0 on a block whose model refits.
+    assert models.main(["--verify", DAY.isoformat(), "--models-dir", str(tmp_path)]) == 1
+    other = tmp_path / "other"
+    models.ensure(other, AS_IS, DAY, lambda: labelled_panel(120))
+    assert models.main(["--verify", DAY.isoformat(), "--models-dir", str(other)]) == 0
+
+
+def test_a_panel_left_without_its_model_is_fitted_as_it_is(tmp_path: Path, small_fit) -> None:
+    rows = models.train_panel(labelled_panel(120), AS_IS, DAY)
+    rows_path = models.panel_path(tmp_path, "lgbm_h14", DAY)
+    models.create_once(rows_path, models.panel_bytes(rows))
+    model = models.ensure(tmp_path, AS_IS, DAY, lambda: pytest.fail("panel read again"))
+    assert models.verify(tmp_path, AS_IS, DAY) == []
+    assert model.sha256 == models.sha256_file(models.model_path(tmp_path, "lgbm_h14", DAY))
+
+
+def test_a_model_without_a_panel_is_reported(tmp_path: Path) -> None:
+    (tmp_path / "lgbm_h14_2026-11-29.json").write_bytes(b"{}\n")
+    assert models.verify(tmp_path, AS_IS, DAY) == [
+        "lgbm_h14_2026-11-29_train.parquet: no training panel (blocks before 2027-01-01 have none)"
+    ]
 
 
 def test_model_is_not_trained_while_the_newest_labels_are_late(
