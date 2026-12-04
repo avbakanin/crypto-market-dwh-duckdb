@@ -376,6 +376,18 @@ Fixed in advance:
   here and there is no second pass at shorts (no v5 re-slice of the same idea). The
   2027-06-30 checkpoint stands: no READY model or candidate by then, the project freezes as
   research.
+- First run (2026-12-04 18:59 UTC, `20261204T185955Z`, source note 158): 80 new rules ->
+  gate 1: 2 -> gate 2: 0; nothing reaches gate 3, the BH family stays 561 (gate 3 55,
+  placebo 28, Jaccard 8, the same eight as before), no candidate registered; ledger 31,616.
+  78 rules lose in discovery: the q99 pump short -1.5 / -4.1 / -9.6 / -11.5 % per trade at
+  1 / 3 / 7 / 14 days (944 events on 403 days), q99.5 -2.0 .. -10.0 %, the hedged short
+  about the same (-1.6 .. -10.2 %), the sequences -0.7 .. -13.0 %. The two that pass gate 1
+  are 1-day shorts on the strictest sequences (`ret_1d < q10` and `funding_1d > q90`,
+  +0.2 % on 200 events and +0.9 % on 139) and fail on their neighbours. The loss grows from
+  v1's q80 / q90 to q99 and stays at q99.5: a pump keeps going for days to weeks, the reversal that has
+  begun and funding still hot do not mark its top, and the BTC hedge does not change it
+  (the loss is the coin's own move). On free data no short mechanism of another structure
+  is left: per the decision, there is no second pass.
 
 ## Order of work
 

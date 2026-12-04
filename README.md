@@ -71,8 +71,9 @@ Funding cold (shorts pay):
   frozen per half-year block (2026-11-29, then every 1 January and 1 July); from 2027-01-01
   each block's training rows are kept beside its model, and the run that trains it refits
   the model from them and alerts if the refit differs.
-- **Hypothesis engine** ([docs/hypothesis_engine.md](docs/hypothesis_engine.md)): 31,488
-  rules of one or two features against their own historical quantiles, through
+- **Hypothesis engine** ([docs/hypothesis_engine.md](docs/hypothesis_engine.md)): 31,568
+  rules of one to three features against their own historical quantiles (v4: one short
+  mechanism on pumps, none survived), through
   discovery → robustness → validation with Benjamini–Hochberg → matched placebo → one
   rule per bet. 9 survive as candidates; a candidate becomes a signal only after gate 6
   (forward evidence: P(edge > 0) ≥ 0.95 both with the history and on the forward record
@@ -81,8 +82,8 @@ Funding cold (shorts pay):
 
 | Gate | Rules |
 |---|---|
-| grammar (v1–v3) | 31,488 |
-| 1 discovery | 8,126 |
+| grammar (v1–v4) | 31,568 |
+| 1 discovery | 8,128 |
 | 2 robustness | 561 |
 | 3 validation (BH) | 55 |
 | 4 matched placebo | 28 |
