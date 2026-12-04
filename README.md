@@ -165,8 +165,8 @@ decision days.
 
 ![Monitor tab: alerts and calibration per subject](docs/images/dashboard_monitor.png)
 
-**Data quality:** the newest build's 375 checks, coverage, and the checks that need a
-look.
+**Data quality:** the newest build's checks, how far each dataset reaches (the signal
+system's first, then the first study's), and the checks that need a look.
 
 ![Data quality tab: checks of the newest build, coverage and warn findings](docs/images/dashboard_quality.png)
 
@@ -176,7 +176,8 @@ or a morning task outside the 00:07 run).
 ![Airflow overview of the crypto_pipeline DAG](docs/images/airflow_dag.png)
 
 **Telegram alert:** a failed stop test with the row count and the query that shows the
-offending row.
+offending row (taken on the Snowflake original, hence `CRYPTO_DWH.DQ` and port 8080; the
+port sends the same message).
 
 <img src="docs/images/telegram_alert.png" alt="Telegram alert for a failed dbt build" width="420">
 
@@ -188,7 +189,7 @@ liquid coins ([docs/findings.md](docs/findings.md)): a third of pumps are market
 volume leaves a footprint about three hours before (1.56× its weekly mean against 0.70×);
 there is no follow-through after the pump hour (+24 h median excess +0.20 %, CI −2.15 % …
 +2.09 %); as a predictor the footprint gives more than 99 % false alarms. The Pumps and
-Profile ±24 h tabs show it (screenshots taken on the Snowflake original):
+Profile ±24 h tabs show it, still updated every run:
 
 ![Pumps tab: counters and the timeline of episodes](docs/images/dashboard_pumps.png)
 
@@ -226,7 +227,7 @@ about Binance, DuckDB, dbt, Airflow and Docker with its evidence.
 | Orchestration and alerts | Airflow 3.4.0 (LocalExecutor) in Docker Compose, Telegram bot, healthchecks.io |
 | Dashboard | Streamlit 1.67, DuckDB, Altair |
 | Questions in plain language | MCP 2.3 (stdio, read-only), Claude Desktop |
-| Quality of the code | pytest (650 tests + 78 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
+| Quality of the code | pytest (652 tests + 78 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
 
 ## Run it
 
@@ -295,6 +296,6 @@ with Airflow's own interpreter.
 
 ## Footprint
 
-A regular run takes 10–12 minutes, most of it the archive download; the dbt build takes
-about 3 minutes (incremental hourly models). The warehouse file is about 14 GB and is a
+A regular run takes 12–20 minutes, most of it the archive download (up to 11 minutes)
+and the dbt build (3–8 minutes, incremental hourly models). The warehouse file is about 14 GB and is a
 cache; `data/signals` (the logs) is not, and is backed up daily.

@@ -102,6 +102,10 @@ OPTIONAL_COLUMNS: dict[str, frozenset[str]] = {
     "dq_data_coverage": frozenset(
         {"dataset", "row_count", "symbol_count", "data_from", "data_to", "latest_batch_id"}
     ),
+    # The signal system's datasets, exported since 2026-12-04.
+    "dq_um_data_coverage": frozenset(
+        {"dataset", "row_count", "symbol_count", "data_from", "data_to", "latest_batch_id"}
+    ),
     # The forward test (signals/), exported since stage 4.
     "fct_signal_log": frozenset(
         {
@@ -249,6 +253,7 @@ MONITOR_ALERTS = "mart_monitor_alerts"
 SIGNAL_LOG = "fct_signal_log"
 SIGNAL_PERFORMANCE = "mart_signal_performance"
 COVERAGE = "dq_data_coverage"
+UM_COVERAGE = "dq_um_data_coverage"
 DATA_AS_OF_DATASET = "klines_1h"  # prices: the dataset every mart is built on
 
 # The pipeline exports every 3 hours; one missed run plus the watchdog's hour of grace.
@@ -410,17 +415,26 @@ def is_stale(snapshot: Snapshot, now: datetime) -> bool:
 
 
 def coverage(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> pd.DataFrame | None:
-    """How far each dataset reaches, and how old its last point was at the export."""
+    """How far each dataset reaches, and how old its last point was at the export: the
+    signal system's datasets (when the export has them) first, then the first study's."""
     if COVERAGE not in snapshot.tables:
         return None
+    signal_system = (
+        f"SELECT 'signal system' AS scope, 1 AS part, * FROM {UM_COVERAGE} UNION ALL BY NAME "
+        if UM_COVERAGE in snapshot.tables
+        else ""
+    )
     return frame(
         con,
-        """
+        f"""
         SELECT
-            dataset, row_count, symbol_count, data_from, data_to, latest_batch_id,
+            scope, dataset, row_count, symbol_count, data_from, data_to, latest_batch_id,
             date_diff('minute', data_to, $exported_at) / 60.0 AS hours_behind_export
-        FROM dq_data_coverage
-        ORDER BY dataset = $prices DESC, dataset
+        FROM (
+            {signal_system}
+            SELECT 'first study' AS scope, 2 AS part, * FROM {COVERAGE}
+        )
+        ORDER BY part, dataset = $prices DESC, dataset
         """,
         {"exported_at": snapshot.exported_at, "prices": DATA_AS_OF_DATASET},
     )

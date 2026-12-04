@@ -58,6 +58,25 @@ models:
       - name: data_to
         description: Last point of the series; for candles the close of the last hour.
 
+  - name: dq_um_data_coverage
+    description: >
+      How far each dataset of the signal system reaches (USD-M archive and API tail, spot,
+      book depth, liquidations, market regime): rows, symbols or series, first and last
+      point (moments; a candle ends at open + its interval, a daily market value at the
+      end of its day) and the newest batch. One row per dataset, also for an empty one.
+      Apart from dq_data_coverage, which is compared with the Snowflake baseline.
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "row_count > 0 and symbol_count > 0 and data_from <= data_to"
+          config:
+            severity: warn
+            store_failures_as: table
+    columns:
+      - name: dataset
+        description: Landing-zone name of the dataset (data/raw/<dataset>).
+        data_tests: [unique, not_null]
+
   - name: dq_um_funding_irregular_steps
     description: >
       Archive funding steps that differ from both neighbouring intervals, classified as

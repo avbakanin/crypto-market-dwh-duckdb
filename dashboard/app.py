@@ -80,6 +80,14 @@ RATIO_NOTE = (
 )
 
 
+MISSING = "–"  # a missing value in a table: Streamlit's default writes "None"
+
+
+def show_table(data: Any, **kwargs: Any) -> Any:
+    """st.dataframe with missing values shown as a dash."""
+    return st.dataframe(data, placeholder=MISSING, **kwargs)
+
+
 def number(label: str, fmt: str | None = None) -> Any:
     return st.column_config.NumberColumn(label, format=fmt)
 
@@ -210,7 +218,7 @@ def pumps_tab(con: duckdb.DuckDBPyConnection) -> None:
     )
     st.altair_chart(timeline, width="stretch")
 
-    st.dataframe(
+    show_table(
         table,
         hide_index=True,
         width="stretch",
@@ -253,7 +261,7 @@ def pumps_tab(con: duckdb.DuckDBPyConnection) -> None:
     )
 
     st.caption(
-        "None: the window has no data there. Open interest starts on 2026-10-22, and events "
+        "–: the window has no data there. Open interest starts on 2026-10-22, and events "
         "at the edges of the history lack a full 24 hours before or after."
     )
 
@@ -344,7 +352,7 @@ def profile_tab(con: duckdb.DuckDBPyConnection) -> None:
     if note:
         st.info(note)
 
-    st.dataframe(
+    show_table(
         data.profile_highlights(profile),
         hide_index=True,
         width="stretch",
@@ -465,11 +473,12 @@ def dq_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     if coverage is None:
         st.info("This export predates the coverage table (dq_data_coverage).")
     else:
-        st.dataframe(
+        show_table(
             coverage,
             hide_index=True,
             width="stretch",
             column_config={
+                "scope": "Scope",
                 "dataset": "Dataset",
                 "row_count": number("Rows"),
                 "symbol_count": number("Symbols"),
@@ -497,9 +506,9 @@ def dq_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         "in_latest_build": st.column_config.CheckboxColumn("In newest build"),
     }
     if not problems.empty:
-        st.dataframe(problems, hide_index=True, width="stretch", column_config=check_columns)
+        show_table(problems, hide_index=True, width="stretch", column_config=check_columns)
     with st.expander(f"All {len(checks)} checks, latest result of each"):
-        st.dataframe(checks, hide_index=True, width="stretch", column_config=check_columns)
+        show_table(checks, hide_index=True, width="stretch", column_config=check_columns)
 
     st.subheader("Warn findings over time")
     history = data.warn_history(con)
@@ -551,7 +560,7 @@ def signals_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         st.info("This export has no forward-test tables yet.")
         return
     st.subheader("Results per version")
-    st.dataframe(
+    show_table(
         performance,
         hide_index=True,
         column_config={
@@ -571,7 +580,7 @@ def signals_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     if log.empty:
         st.info("Nothing logged yet: the first decision day is 2026-11-29.")
         return
-    st.dataframe(
+    show_table(
         log,
         hide_index=True,
         column_config={
@@ -588,8 +597,9 @@ def candidates_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     st.caption(
         "Hypothesis engine (docs/hypothesis_engine.md): simple rules through gates 1-5 on the "
         "history, weekly; survivors are followed as CANDIDATES in a paper record (entries "
-        "logged before 01:00 UTC, chained). Gate 6 needs 100 closed trades, 183 days and "
-        "P(edge > 0) >= 0.95; a rule becomes a signal only by the owner's confirmation."
+        "logged before 01:00 UTC, chained). Gate 6 needs 60 trade days (decision days with "
+        "closed entries), 183 days and P(edge > 0) >= 0.95; a rule becomes a signal only by "
+        "the owner's confirmation."
     )
     funnel = data.hypothesis_funnel(con, snapshot)
     status = data.candidate_status(con, snapshot)
@@ -597,10 +607,10 @@ def candidates_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         st.info("This export has no hypothesis-engine tables yet.")
         return
     st.subheader("Funnel")
-    st.dataframe(funnel, hide_index=True)
+    show_table(funnel, hide_index=True)
     st.subheader("Candidates")
     percent = st.column_config.NumberColumn(format="percent")
-    st.dataframe(
+    show_table(
         status,
         hide_index=True,
         column_config={
@@ -622,7 +632,7 @@ def candidates_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     if calibration is None or calibration.empty:
         st.info("No closed entry yet: the first outcomes come a horizon after the first entry.")
     else:
-        st.dataframe(
+        show_table(
             calibration,
             hide_index=True,
             column_config={
@@ -639,7 +649,7 @@ def candidates_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     entries = data.candidate_entries(con, snapshot)
     if entries is not None and not entries.empty:
         st.subheader("Entries")
-        st.dataframe(
+        show_table(
             entries,
             hide_index=True,
             column_config={c: percent for c in ("p_edge", "p_hit", "net_return", "mae", "mfe")},
@@ -670,7 +680,7 @@ def monitor_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         st.warning(f"{kind}: {text}")
     percent = st.column_config.NumberColumn(format="percent")
     st.subheader("Calibration, lag and missed days")
-    st.dataframe(
+    show_table(
         subjects,
         hide_index=True,
         column_config={
@@ -691,7 +701,7 @@ def monitor_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         "days outside its p1-p99 (2 % expected). PSI and KS are shown only: few days make "
         "them large without drift."
     )
-    st.dataframe(drift, hide_index=True, column_config={"out_share": percent})
+    show_table(drift, hide_index=True, column_config={"out_share": percent})
 
 
 def main() -> None:

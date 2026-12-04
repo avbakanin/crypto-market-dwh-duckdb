@@ -175,6 +175,7 @@ def test_exported_files_are_the_ones_the_readers_expect() -> None:
         "mart_pump_signal_check",
         "dq_check_results",
         "dq_data_coverage",
+        "dq_um_data_coverage",
         "fct_signal_log",
         "mart_signal_performance",
         "mart_hypothesis_funnel",

@@ -59,7 +59,7 @@ def test_newest_complete_export_is_read(tmp_path: Path) -> None:
     assert snapshot.export_id == EXPORT_ID
     assert snapshot.directory == tmp_path / EXPORT_ID
     assert snapshot.exported_at == EXPORTED_AT
-    assert snapshot.tables == (*data.REQUIRED_COLUMNS, data.COVERAGE)
+    assert snapshot.tables == (*data.REQUIRED_COLUMNS, data.COVERAGE, data.UM_COVERAGE)
     assert snapshot.rows["fct_pump_events"] == 4
 
 
@@ -261,6 +261,8 @@ def test_coverage_lists_prices_first_with_their_lag(
     coverage = data.coverage(con, snapshot)
     assert coverage is not None
     assert coverage["dataset"].tolist() == [
+        "fred_daily",
+        "um_archive_klines_1d",
         "klines_1h",
         "funding_rate",
         "global_account_ratio_1h",
@@ -271,6 +273,22 @@ def test_coverage_lists_prices_first_with_their_lag(
     lag = dict(zip(coverage["dataset"], coverage["hours_behind_export"], strict=True))
     assert lag["klines_1h"] == pytest.approx(70 / 60)  # 08:00 -> 09:10:28
     assert lag["open_interest_1h"] == pytest.approx(10 / 60)
+    scopes = dict(zip(coverage["dataset"], coverage["scope"], strict=True))
+    assert scopes["um_archive_klines_1d"] == "signal system"
+    assert scopes["klines_1h"] == "first study"
+
+
+def test_coverage_of_an_export_before_the_signal_system_table(tmp_path: Path) -> None:
+    rows = make_mart_rows()
+    del rows["dq_um_data_coverage"]
+    write_mart_export(tmp_path, rows=rows)
+    snapshot = data.latest_snapshot(tmp_path)
+    assert snapshot is not None
+    with data.open_snapshot(snapshot) as con:
+        coverage = data.coverage(con, snapshot)
+    assert coverage is not None
+    assert set(coverage["scope"]) == {"first study"}
+    assert coverage["dataset"].iloc[0] == "klines_1h"
 
 
 # --- pumps --------------------------------------------------------------------------------

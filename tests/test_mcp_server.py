@@ -308,7 +308,9 @@ def test_dq_lists_only_problems_of_the_newest_build(store: Store) -> None:
     assert labels["dq_volume_anomaly"] == "warn"
     assert "pass" not in labels.values()
     assert "gone_check" not in labels  # gone from the project, failed in b1
-    assert answer["coverage"][0]["dataset"] == "klines_1h"
+    scopes = {r["dataset"]: r["scope"] for r in answer["coverage"]}
+    assert scopes["um_archive_klines_1d"] == "signal system"
+    assert scopes["klines_1h"] == "first study"
 
 
 # --- symbol -------------------------------------------------------------------------------

@@ -312,6 +312,16 @@ MART_SCHEMAS: dict[str, pa.Schema] = {
             ("latest_batch_id", pa.string()),
         ]
     ),
+    "dq_um_data_coverage": pa.schema(
+        [
+            ("dataset", pa.string()),
+            ("row_count", pa.int64()),
+            ("symbol_count", pa.int64()),
+            ("data_from", _TS),
+            ("data_to", _TS),
+            ("latest_batch_id", pa.string()),
+        ]
+    ),
     "fct_signal_log": pa.schema(
         [
             ("decision_date", pa.date32()),
@@ -673,6 +683,20 @@ def make_mart_rows() -> dict[str, list[dict[str, Any]]]:
                 "latest_batch_id": "20261124T090711Z",
             }
             for dataset, end in coverage_ends.items()
+        ],
+        "dq_um_data_coverage": [
+            {
+                "dataset": dataset,
+                "row_count": rows,
+                "symbol_count": symbols,
+                "data_from": utc("2019-09-08 00:00"),
+                "data_to": utc(end),
+                "latest_batch_id": "20261124T090711Z",
+            }
+            for dataset, rows, symbols, end in (
+                ("um_archive_klines_1d", 900_000, 933, "2026-11-23 00:00"),
+                ("fred_daily", 4_000, 4, "2026-11-22 00:00"),
+            )
         ],
     }
 

@@ -77,6 +77,66 @@ unit_tests:
         - {dataset: top_position_ratio_1h, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
         - {dataset: global_account_ratio_1h, row_count: 1, symbol_count: 1, data_from: "2026-11-24 06:00:00+00:00", data_to: "2026-11-24 06:00:00+00:00", latest_batch_id: 20261124T070712Z}
 
+  - name: dq_um_data_coverage_reaches_per_dataset
+    description: >
+      A 1d candle ends a day after its open, a 1h candle an hour after; funding is a point;
+      a FRED value ends with its day and counts series; an empty dataset keeps its row.
+    model: dq_um_data_coverage
+    given:
+      - input: ref('stg_binance__um_archive_klines_1d')
+        rows:
+          - {symbol: AAAUSDT, open_time: "2026-11-23 00:00:00+00:00", _batch_id: B1}
+          - {symbol: BBBUSDT, open_time: "2026-11-24 00:00:00+00:00", _batch_id: B2}
+      - input: ref('stg_binance__um_archive_klines_1h')
+        rows:
+          - {symbol: AAAUSDT, open_time: "2026-11-24 07:00:00+00:00", _batch_id: B2}
+      - input: ref('stg_binance__um_archive_funding_rate')
+        rows:
+          - {contract_symbol: AAAUSDT, funding_hour: "2026-11-24 08:00:00+00:00", _batch_id: B2}
+      - input: ref('stg_market__fred_daily')
+        rows:
+          - {series_id: VIXCLS, observation_date: "2026-11-20", _batch_id: B1}
+          - {series_id: DGS10, observation_date: "2026-11-21", _batch_id: B2}
+      - input: ref('stg_binance__um_api_klines_1h')
+        rows: []
+      - input: ref('stg_binance__um_archive_premium_index_1h')
+        rows: []
+      - input: ref('stg_binance__um_api_premium_index_1h')
+        rows: []
+      - input: ref('stg_binance__spot_archive_klines_1d')
+        rows: []
+      - input: ref('stg_binance__um_api_funding_rate')
+        rows: []
+      - input: ref('stg_binance__um_archive_metrics_1h')
+        rows: []
+      - input: ref('stg_binance__um_api_metrics_1h')
+        rows: []
+      - input: ref('stg_binance__um_archive_book_depth_1h')
+        rows: []
+      - input: ref('stg_binance__um_liquidations')
+        rows: []
+      - input: ref('stg_market__deribit_dvol_1d')
+        rows: []
+      - input: ref('stg_market__stablecoins_1d')
+        rows: []
+    expect:
+      rows:
+        - {dataset: um_archive_klines_1d, row_count: 2, symbol_count: 2, data_from: "2026-11-23 00:00:00+00:00", data_to: "2026-11-25 00:00:00+00:00", latest_batch_id: B2}
+        - {dataset: um_archive_klines_1h, row_count: 1, symbol_count: 1, data_from: "2026-11-24 07:00:00+00:00", data_to: "2026-11-24 08:00:00+00:00", latest_batch_id: B2}
+        - {dataset: um_archive_funding_rate, row_count: 1, symbol_count: 1, data_from: "2026-11-24 08:00:00+00:00", data_to: "2026-11-24 08:00:00+00:00", latest_batch_id: B2}
+        - {dataset: fred_daily, row_count: 2, symbol_count: 2, data_from: "2026-11-20 00:00:00+00:00", data_to: "2026-11-22 00:00:00+00:00", latest_batch_id: B2}
+        - {dataset: um_api_klines_1h, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+        - {dataset: um_archive_premium_index_1h, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+        - {dataset: um_api_premium_index_1h, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+        - {dataset: spot_archive_klines_1d, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+        - {dataset: um_api_funding_rate, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+        - {dataset: um_archive_metrics_1h, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+        - {dataset: um_api_metrics_1h, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+        - {dataset: um_archive_book_depth_1h, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+        - {dataset: um_liquidations, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+        - {dataset: deribit_dvol_1d, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+        - {dataset: defillama_stablecoins_1d, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+
   - name: dq_um_funding_irregular_steps_split_changes_from_misses
     description: >
       Regular steps (the interval, or the next one's) are not listed. A step shorter than

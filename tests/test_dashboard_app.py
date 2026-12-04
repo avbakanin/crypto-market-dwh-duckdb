@@ -61,6 +61,14 @@ def test_a_check_gone_from_the_project_is_not_a_problem_of_the_newest_build(
     assert "gone_check" in everything["check_label"].tolist()  # still listed under all checks
 
 
+def test_tables_show_a_dash_for_missing_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_mart_export(tmp_path, exported_at=datetime.now(UTC))
+    app = run_app(tmp_path, monkeypatch)
+    assert app.dataframe and {d.proto.placeholder for d in app.dataframe} == {"–"}
+
+
 def test_filters_change_the_events(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write_mart_export(tmp_path, exported_at=datetime.now(UTC))
     app = run_app(tmp_path, monkeypatch)
