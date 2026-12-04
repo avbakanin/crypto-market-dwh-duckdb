@@ -267,9 +267,12 @@ def test_section_quotes_history_tools_and_size(tmp_path: Path) -> None:
 
 
 def test_rules_on_shared_coins_are_one_bet(tmp_path: Path) -> None:
-    def rule(name: str, side: str, symbols: list[str], picker: bool = False) -> tuple:
+    def rule(
+        name: str, side: str, symbols: list[str], picker: bool = False, horizon: int = 7
+    ) -> tuple:
+        definition = {**registration()["definition"], "side": side, "horizon": horizon}
         reg = {**registration(), "hash": name, "text": f"{name} > q90 -> {side} 7d",
-               "definition": {**registration()["definition"], "side": side}}  # fmt: skip
+               "definition": definition}  # fmt: skip
         if picker:
             reg["history"] = {**HISTORY, "mean_excess": 0.03}
         entries = [{"symbol": f"{s}USDT", "turnover_rank": int(s[1:])} for s in symbols]
@@ -282,7 +285,7 @@ def test_rules_on_shared_coins_are_one_bet(tmp_path: Path) -> None:
     rules = [
         rule("ra", "long", ["S1", "S2", "S3"]),
         rule("rb", "short", ["S2"]),  # the other side: a bet of its own
-        rule("rc", "long", ["S9", "S5"]),  # joins ra through rd: transitive
+        rule("rc", "long", ["S9", "S5"], horizon=14),  # joins ra through rd: transitive
         rule("rd", "long", ["S3", "S5", "S2"]),
         rule("re", "long", ["S7"]),  # no shared coin
     ]
@@ -301,15 +304,22 @@ def test_rules_on_shared_coins_are_one_bet(tmp_path: Path) -> None:
     assert "in all" not in blocks[1]  # no coin common to all three
     assert blocks[1].count("\n• ") == 3 and "ra > q90 · 7d · CANDIDATE: P >0.99" in blocks[1]
     assert "(<= 6x)" in blocks[1] and "; 3 coins; forward 0 t.d." in blocks[1]
+    assert "  exit 2026-12-11 (7d), 2026-12-18 (14d) at 01:00 UTC\n" in blocks[1]
+    assert "  size: no book depth for the 5 coins" in blocks[1]
     assert "-> SHORT 7d" in blocks[2] and "-> LONG 7d" in blocks[3]  # alone: the full block
     # Two coin pickers sharing coins: one bet, but not on the market; the common coins listed.
     pickers = [rule("pa", "long", ["S1", "S2"], True), rule("pb", "long", ["S2", "S4"], True)]
     text = candidates.section(
         date(2026, 12, 4), [r[0] for r in pickers], {"rules": [r[1] for r in pickers]},
-        {"pa": state, "pb": state}, {},
+        {"pa": state, "pb": state}, {"S1USDT": 2.0e6, "S2USDT": 1.0e6},
     )  # fmt: skip
     assert "2 rules = one bet on the same coins: LONG, 3 coins" in text
-    assert "  in all 2: S2USDT\n" in text
+    assert "  in all 2: S2USDT\n" in text and "  exit 2026-12-11 (7d) at 01:00 UTC" in text
+    # Equal weights: the thinnest book caps every share; a coin without depth is not sized.
+    assert (
+        "  size: <= $400k in all at equal weights over 2 coins, each <= 10 bps "
+        "(thinnest S2USDT $200k); 1 without book depth, not sized"
+    ) in text
 
 
 def test_leverage_survives_the_mae() -> None:

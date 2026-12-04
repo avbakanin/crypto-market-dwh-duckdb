@@ -531,13 +531,23 @@ def probability(p: float) -> str:
     return ">0.99" if p > 0.99 else f"{p:.2f}"
 
 
-def entry_line(entry: dict, depth: dict[str, float]) -> str:
-    side_depth = depth.get(entry["symbol"])
+def book_size(depth: dict[str, float], symbol: str) -> float | None:
+    """The notional whose slippage stays at SLIPPAGE_LIMIT_BPS; None without book depth."""
+    side_depth = depth.get(symbol)
     if side_depth is None or pd.isna(side_depth):
+        return None
+    return side_depth * SLIPPAGE_LIMIT_BPS / DEPTH_SLIPPAGE_BPS
+
+
+def entry_line(entry: dict, depth: dict[str, float]) -> str:
+    size = book_size(depth, entry["symbol"])
+    if size is None:
         book = "no book depth"
     else:
-        size = side_depth * SLIPPAGE_LIMIT_BPS / DEPTH_SLIPPAGE_BPS
-        book = f"depth ±1 % {money(side_depth)}, <= {money(size)} at {SLIPPAGE_LIMIT_BPS} bps"
+        book = (
+            f"depth ±1 % {money(depth[entry['symbol']])}, <= {money(size)} at "
+            f"{SLIPPAGE_LIMIT_BPS} bps"
+        )
     hedge = ""
     if "hedge_ratio" in entry:
         hedge = f", hedge {grammar.HEDGE_SYMBOL} x{entry['hedge_ratio']:.2f} of its notional"
@@ -641,8 +651,29 @@ def bets(logged: list[dict], by_hash: dict[str, dict]) -> list[list[dict]]:
     return sorted(ordered, key=lambda g: order[g[0]["hash"]])
 
 
+def bet_size_line(ranked: list[dict], depth: dict[str, float]) -> str:
+    """The whole bet at equal weights: every coin's share keeps its slippage at the limit,
+    so the total is the coin count times the thinnest book's size."""
+    sizes = [(book_size(depth, e["symbol"]), e["symbol"]) for e in ranked]
+    sized = [(size, symbol) for size, symbol in sizes if size is not None]
+    missing = len(ranked) - len(sized)
+    if not sized:
+        return f"  size: no book depth for the {len(ranked)} coins"
+    thinnest, symbol = min(sized)
+    text = (
+        f"  size: <= {money(thinnest * len(sized))} in all at equal weights over "
+        f"{len(sized)} coins, each <= {SLIPPAGE_LIMIT_BPS} bps (thinnest {symbol} "
+        f"{money(thinnest)})"
+    )
+    return text + (f"; {missing} without book depth, not sized" if missing else "")
+
+
 def bet_block(
-    registrations: list[dict], logged: list[dict], states: list[State], depth: dict[str, float]
+    day: date,
+    registrations: list[dict],
+    logged: list[dict],
+    states: list[State],
+    depth: dict[str, float],
 ) -> str:
     """Several rules that fired on the same coins: one position, not several bets."""
     side = registrations[0]["definition"]["side"]
@@ -664,6 +695,12 @@ def bet_block(
         listed = [e["symbol"] for e in ranked if e["symbol"] in common]
         more = f" +{len(listed) - ENTRIES_SHOWN} more" if len(listed) > ENTRIES_SHOWN else ""
         lines.append(f"  in all {len(logged)}: {', '.join(listed[:ENTRIES_SHOWN])}{more}")
+    horizons = sorted({r["definition"]["horizon"] for r in registrations})
+    exits = ", ".join(
+        f"{journal.entry_time(day) + timedelta(days=h):%Y-%m-%d} ({h}d)" for h in horizons
+    )
+    lines.append(f"  exit {exits} at {journal.entry_time(day):%H:%M} UTC")
+    lines.append(bet_size_line(ranked, depth))
     for registration, rule, state in zip(registrations, logged, states, strict=True):
         history, post = registration["history"], state.posterior
         lines.append(
@@ -699,7 +736,9 @@ def section(
     blocks = [
         rule_block(by_hash[g[0]["hash"]], g[0], current[g[0]["hash"]], depth)
         if len(g) == 1
-        else bet_block([by_hash[r["hash"]] for r in g], g, [current[r["hash"]] for r in g], depth)
+        else bet_block(
+            day, [by_hash[r["hash"]] for r in g], g, [current[r["hash"]] for r in g], depth
+        )
         for g in bets(logged, by_hash)
     ]
     return "\n\n".join([head, *blocks])

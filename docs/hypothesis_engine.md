@@ -163,7 +163,9 @@ after the daily close and reports what history says. No orders.
   Rules of one side that share a coin on the day (transitively) are one bet, not
   several: one block "N rules = one bet on a market rebound" (or drop; "on the same coins"
   when not all are market timing) with the union of coins, the three most traded, the
-  coins common to all, then a line per rule. A rule on an instrument stays alone.
+  coins common to all, the exit of each horizon, the size of the whole bet at equal
+  weights (coin count times the thinnest book's size at 10 bps; coins without book depth
+  are not sized), then a line per rule. A rule on an instrument stays alone.
 - dbt: `stg_signals__candidate_rules`, `stg_signals__candidate_entries` (status.json),
   `stg_signals__engine_runs` (manifests); marts `mart_hypothesis_funnel`,
   `mart_candidate_status`, `fct_candidate_entries`, `mart_candidate_calibration` (quoted
