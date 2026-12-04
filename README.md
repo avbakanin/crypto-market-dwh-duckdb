@@ -1,157 +1,237 @@
 # crypto-market-dwh-duckdb
 
-A local, free market-data pipeline for Binance: Binance API → landing zone → DuckDB → dbt →
-Parquet → Streamlit, orchestrated by Airflow, with a data quality layer that checks the
-data, the loads and itself, and alerts in Telegram. It is the base of a personal
-trading-signal system (features, labels and honest backtests come next).
+A personal trading-signal system built on a local, free data warehouse. Every night it
+takes the 100 most traded Binance USD-M perpetuals, rebuilds their history from the
+Binance archive and APIs, scores the closed day against six years of history, and sends
+to Telegram what history says about today: side, horizon, stop and target, leverage
+that survived, and position size the order book can take. Then it keeps score of its own
+messages in an append-only, hash-chained log.
 
-> **Status: live.** Since 2026-11-27 this pipeline owns the landing zone and runs every
-> 3 hours at :07 UTC. It is the DuckDB port of
-> [crypto-market-dwh](https://github.com/avbakanin/crypto-market-dwh) (Snowflake, archived
-> when its trial ended). The port was checked layer by layer against a baseline taken in
-> Snowflake on the same input: [docs/duckdb_vs_snowflake.md](docs/duckdb_vs_snowflake.md).
+Binance archive + APIs → landing zone → DuckDB → dbt → Parquet → Streamlit, orchestrated
+by Airflow, with a data quality layer that checks the data, the loads and itself. A
+read-only MCP server lets Claude Desktop answer questions about the output. No orders
+are placed: the owner trades, and AI plays no part in making signals.
 
-**First question answered: what happens to volume, open interest and funding in the 24 hours
-around a sharp hourly rise of a coin?** On a year of hourly data for 23 liquid coins.
+> **Status: live, paper test.** The pipeline runs every 3 hours at :07 UTC and makes its
+> daily decision at 00:07 UTC. **No signal is confirmed yet:** every message is marked
+> PAPER TEST, CANDIDATE or CONTEXT until it passes criteria fixed in advance (≥ 183 days,
+> ≥ 100 closed trades or ≥ 60 trade days, an interval above zero), at the earliest in
+> late May 2027. This is the DuckDB port of
+> [crypto-market-dwh](https://github.com/avbakanin/crypto-market-dwh) (Snowflake,
+> archived), checked layer by layer against a Snowflake baseline
+> ([docs/duckdb_vs_snowflake.md](docs/duckdb_vs_snowflake.md)).
 
-- **Findings:** [docs/findings.md](docs/findings.md): five conclusions with sample sizes and
-  confidence intervals.
-- **Data quality:** [docs/data_quality_report.md](docs/data_quality_report.md): 164 data
-  tests, 13 unit tests, what they found in real APIs.
-- **Source notes:** [docs/source_notes.md](docs/source_notes.md): observations about the
-  Binance APIs, Snowflake, DuckDB, dbt, Airflow and Docker, each with evidence.
-- **Port check:** [docs/duckdb_vs_snowflake.md](docs/duckdb_vs_snowflake.md) and
-  [docs/duckdb_vs_snowflake_export.md](docs/duckdb_vs_snowflake_export.md): every layer and
-  the exported marts against the Snowflake baseline
-  ([docs/snowflake_baseline.md](docs/snowflake_baseline.md)).
+**User guide** (Russian): what each message, tab and MCP tool means and how to act on
+it: [docs/user_guide_ru.md](docs/user_guide_ru.md).
+
+## What arrives each morning
+
+Around 00:15 UTC, before the 01:00 UTC entry the results are scored from (abridged, the
+real message of 2026-12-04):
+
+```text
+📝 PAPER TEST - signals of 2026-12-04 (entry 2026-12-04 01:00 UTC (02:00 UTC+1))
+fwd_lgbm_hedged_risk_h14: LONG FIGHTUSDT + SHORT BTCUSDT x2.83 of its notional, hold 14 d
+  (exit 2026-12-18 01:00 UTC), close both if FIGHTUSDT moves 15% against
+log 2026-12-04.json sha256 …
+Not a confirmed signal: paper until >= 183 days, >= 100 closed trades and a 95 % interval above 0.
+
+🧪 CANDIDATE - tested rules in a paper record, not signals; entry 2026-12-04 01:00 UTC (02:00 UTC+1)
+funding_7d > q80 and btc_ret_7d < q20 -> LONG 7d · CANDIDATE
+  P(edge>0) >0.99, hit ~61%, expected net +5.1% · history 2,883 cases: median +4.2%, mean +9.2%
+  stop beyond MAE p10 -27% (survives <= 3x) · target MFE median +16% · forward 0 trade days closed
+  17 members: a market bet; the most traded - JCTUSDT (#13, depth ±1 % $31k, <= $6k at 10 bps), …
+
+📊 MONITOR: forward h14 0 closed, risk_h14 0 closed · candidates 0 closed days · drift n/a (4/20 days)
+  · outcomes on time · labels to 2026-12-01 · missed 1 fwd / 0 cand · no alerts
+
+🔎 CONTEXT, not a signal - market of 2026-12-04 (data to 2026-12-03, 100 members)
+Market: BTC below its 50-day SMA (-26%), BTC 7d -13%, members above SMA20 21%
+Funding cold (shorts pay):
+  EVAAUSDT (rank 7): funding z -4.9, OI 1d -46% 7d +162%, ret 7d +482%, top/global L/S 1.57/0.61
+```
+
+| Message | What it is |
+|---|---|
+| 📝 PAPER TEST | two frozen LightGBM versions (14-day hold, BTC hedge), registered 2026-11-28 and tested only on data that did not exist yet |
+| 🧪 CANDIDATE | simple rules from the hypothesis engine that passed five gates on 2020–2025 history, now followed forward; rules that bet on the same coins arrive as one bet with one size |
+| 📊 MONITOR | realized against promised, drift of the market against the history, late outcomes, missed days; 🚨 / ✅ go out separately when an alert appears or clears |
+| 🔎 CONTEXT | untested screens (funding extremes, open interest spikes, squeeze setups, top traders vs the crowd) |
+| ❌ / ⚠️ | a failed task with its log tail; DQ warnings that grew; a dbt build over 15 minutes |
+
+## Where it stands
+
+- **Research** ([docs/signal_research.md](docs/signal_research.md)): a walk-forward
+  protocol fixed before results, block bootstrap, Holm correction, placebo. One version
+  passed (+3.4 % a trade, Holm p 0.012) and failed on the untouched holdout
+  (2025-07 … 2026-11: +0.65 %, p 0.42). Nothing is fit to trade with leverage yet.
+- **Forward test** ([docs/forward_test.md](docs/forward_test.md)): since 2026-11-29 two
+  versions decide daily, before the entry, into a chained log whose hash goes to
+  Telegram as an outside, timestamped copy. A missed day stays missed.
+- **Hypothesis engine** ([docs/hypothesis_engine.md](docs/hypothesis_engine.md)): 31,488
+  rules of one or two features against their own historical quantiles, through
+  discovery → robustness → validation with Benjamini–Hochberg → matched placebo → one
+  rule per bet. 9 survive as candidates; a candidate becomes a signal only after gate 6
+  (forward evidence) and the owner's confirmation. Every rule ever tried is counted in a
+  hypothesis ledger.
+
+| Gate | Rules |
+|---|---|
+| grammar (v1–v3) | 31,488 |
+| 1 discovery | 8,126 |
+| 2 robustness | 561 |
+| 3 validation (BH) | 55 |
+| 4 matched placebo | 28 |
+| 5 one per bet | 8 |
+| registered (paper) | 9 |
+| 6 ready / signal | 0 / 0 |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    api["Binance APIs<br/>spot candles<br/>futures funding,<br/>open interest,<br/>long/short"]
-    subgraph dag["Airflow DAG, every 3 h"]
+    src["Binance archive<br/>data.binance.vision<br/>Binance APIs<br/>Deribit, DefiLlama, FRED"]
+    ws["liquidations<br/>websocket service"]
+    subgraph dag["Airflow DAG, every 3 h at :07 UTC"]
         direction TB
-        ext["extract x4<br/>from high-water marks"] --> lz[("landing zone<br/>immutable batches")]
+        ext["extract x7<br/>from high-water marks"] --> lz[("landing zone<br/>immutable batches")]
         lz --> load["load_raw<br/>transaction per batch,<br/>reconcile"]
-        load --> fresh["source freshness"]
-        fresh --> build["dbt build<br/>models + tests"]
-        build --> rec["DQ log reconciliation"]
-        rec --> exp["export_marts"]
+        load --> build["source freshness,<br/>dbt build + tests,<br/>DQ log check"]
+        build --> exp["export_marts"]
+        build --> sig["signals 00:07<br/>forward test"]
+        build --> scr["screener 00:07<br/>candidates, monitor,<br/>context"]
+        sig --> eng["hypothesis_engine<br/>weekly"]
     end
     subgraph wh["DuckDB file"]
         direction TB
-        raw[("raw<br/>append-only")] --> stg[("staging")] --> marts[("marts")]
-        dq[("dq<br/>findings + log")]
+        raw[("raw")] --> stg[("staging")] --> int[("intermediate<br/>universe, features,<br/>labels")] --> marts[("marts")]
+        dq[("dq")]
     end
-    subgraph out["Dashboard"]
+    journal[("data/signals<br/>chained logs")]
+    subgraph out["Outputs"]
         direction TB
-        pq[("Parquet export<br/>data/marts")] --> dash["Streamlit<br/>DuckDB in memory"]
+        dash["Streamlit dashboard"]
+        mcp["MCP server<br/>Claude Desktop"]
+        tg["Telegram"]
     end
-    subgraph alerts["Alerts"]
-        direction TB
-        tg["Telegram<br/>failures, warn digest, slow build"]
-        hc["healthchecks.io<br/>heartbeat"]
-    end
-    api --> dag
-    dag <-->|"load raw,<br/>dbt build + tests"| wh
-    wh -->|"export_marts"| out
-    dag -.-> alerts
+    src --> ext
+    ws --> lz
+    dag <--> wh
+    sig --> journal
+    scr --> journal
+    exp --> dash
+    exp --> mcp
+    journal --> mcp
+    sig --> tg
+    scr --> tg
 ```
 
-- **Extract** works from high-water marks kept in the landing zone, not from the warehouse:
-  each run fetches only what is new, writes an immutable batch and its manifest last.
-- **The landing zone is the source of truth;** the DuckDB file is a cache that can be rebuilt
-  from it at any time (`python -m ingestion.load_raw`, then `dbt build`).
-- **Load** puts each batch into a RAW journal that keeps every version of a record with its
-  lineage, in one transaction per batch: guard on `_batch_id`, insert, reconcile rows and
-  duplicates per symbol against the manifest, then commit or roll back.
-- **dbt** types, deduplicates and tests in staging, builds hourly market state and the
-  pump marts, stores the findings of every test in the `dq` schema and logs every node of
-  every run.
-- **The dashboard** reads the Parquet export, never the warehouse file (DuckDB has one writer).
+- **Landing zone is the source of truth.** Extracts work from high-water marks kept in
+  the landing zone, write immutable batches and their manifest last; the DuckDB file is a
+  cache rebuilt from it at any time (`python -m ingestion.load_raw`, then `dbt build`).
+- **Load** keeps a RAW journal of every record version with its lineage, one
+  transaction per batch, reconciled against the manifest.
+- **dbt** types and deduplicates in staging; builds a point-in-time universe (the top-100
+  by turnover of days D-31 … D-2, delisted contracts included), stitches the archive with
+  the API tail, and derives features (only what the 00:07 run of day D had) and labels
+  (net of taker fee, square-root slippage and funding; MAE / MFE; delisting closes at the
+  last price). Every test's findings go to the `dq` schema; every node is logged.
+- **Signals** read the warehouse after the build; the dashboard and the MCP server read
+  only the Parquet export and the logs (DuckDB has one writer).
+
+### Data
+
+| Source | Data |
+|---|---|
+| data.binance.vision | every `*USDT` perpetual since 2019-09 (933 contracts, delisted included): 1d and 1h candles, funding, open interest and long/short metrics, premium index, order book depth (from 2023), spot 1d candles |
+| Binance APIs | the last 35 days of the same (the archive publishes a day late), contract list, liquidations (websocket service) |
+| Deribit, DefiLlama, FRED | BTC implied volatility (DVOL), stablecoin supply, rates and VIX: the market regime |
+| First study (23 coins) | spot candles, funding, open interest, long/short from the APIs, kept for the pumps marts |
+
+## Screenshots
+
+**Signals (paper test):** results per version and every decision with its hedge, stop,
+planned exit and outcome.
+
+![Signals tab: forward-test results per version and the decision log](docs/images/dashboard_signals.png)
+
+**Candidates:** the engine's funnel, then each candidate with its posterior, history and
+forward record; below, calibration of the quoted hit probability and every entry.
+
+![Candidates tab: the funnel of the hypothesis engine and the candidate rules](docs/images/dashboard_candidates.png)
+
+**Monitor:** alerts in force, promised against realized per model and rule, drift of the
+decision days.
+
+![Monitor tab: alerts and calibration per subject](docs/images/dashboard_monitor.png)
+
+**Data quality:** the newest build's 375 checks, coverage, and the checks that need a
+look.
+
+![Data quality tab: checks of the newest build, coverage and warn findings](docs/images/dashboard_quality.png)
+
+**Airflow:** every task green; pink is a skip (exit code 99: an extract with nothing new,
+or a morning task outside the 00:07 run).
+
+![Airflow overview of the crypto_pipeline DAG](docs/images/airflow_dag.png)
+
+**Telegram alert:** a failed stop test with the row count and the query that shows the
+offending row.
+
+<img src="docs/images/telegram_alert.png" alt="Telegram alert for a failed dbt build" width="420">
+
+## The first study: pumps
+
+The project started with one question: what happens to volume, open interest and funding
+in the 24 hours around a rise of 5 % or more in one hour? On a year of hourly data for 23
+liquid coins ([docs/findings.md](docs/findings.md)): a third of pumps are market moves;
+volume leaves a footprint about three hours before (1.56× its weekly mean against 0.70×);
+there is no follow-through after the pump hour (+24 h median excess +0.20 %, CI −2.15 % …
++2.09 %); as a predictor the footprint gives more than 99 % false alarms. The Pumps and
+Profile ±24 h tabs show it (screenshots taken on the Snowflake original):
+
+![Pumps tab: counters and the timeline of episodes](docs/images/dashboard_pumps.png)
+
+![One pump episode hour by hour](docs/images/dashboard_event.png)
+
+![Profile tab: median price around pumps against ordinary hours](docs/images/dashboard_profile.png)
+
+## Data quality
+
+Reports: [docs/data_quality_report.md](docs/data_quality_report.md) (the first study)
+and the source notes ([docs/source_notes.md](docs/source_notes.md)): each observation
+about Binance, DuckDB, dbt, Airflow and Docker with its evidence.
+
+- **Stop vs warn:** stop tests guard what breaks a model or a label (keys, NULLs, OHLC,
+  the chain of the signal log, the universe's size); warn tests describe the source and
+  keep their rows as findings: member-days the archive never published, archive vs API
+  disagreements, spot pairs whose price does not match the contract, irregular funding
+  steps (interval changes, skipped settlements, listing gaps).
+- **No look-ahead:** a test that future rows change nothing, and mutants on every lag.
+- **The checks are checked:** a dbt hook logs every run, a reconciliation test proves
+  the log matches the findings tables, and tests that guard money or data were broken on
+  purpose before they were trusted.
+- **Found in real APIs:** a funding settlement skipped for 20 of 21 contracts, open
+  interest that disappears after 30 days, rounded long/short shares, a contract quoted
+  per 1 000 coins, archive and API numbers for the same hour that disagree.
 
 ## Stack
 
 | Layer | Tools |
 |---|---|
-| Ingestion | Python 3.12, `requests`, `pyarrow` |
+| Ingestion | Python 3.12, `requests`, `websockets`, `pyarrow` |
 | Warehouse | DuckDB 2.0.1, one local file |
 | Transformation and tests | dbt Core 1.12.7, dbt-duckdb 1.11.1, dbt_utils |
+| Research and signals | LightGBM 4.7, NumPy, SciPy, pandas |
 | Orchestration and alerts | Airflow 3.4.0 (LocalExecutor) in Docker Compose, Telegram bot, healthchecks.io |
-| Dashboard | Streamlit 1.67, DuckDB 2.0, Altair |
-| Quality of the code | pytest (435 tests + 67 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
-
-## Findings in one screen
-
-From 198 pumps (an hour ≥ 5 % above the previous close; +20 % happened once in a year among
-liquid coins) on 23 coins, 2025-11-21 … 2026-11-23, each compared with 30 ordinary hours of
-the same coin. Details and limits: [docs/findings.md](docs/findings.md).
-
-1. **A third of pumps are market moves:** 78 of 198 happened on 21 days when several coins
-   rose in the same hour; 120 were a single coin's own.
-2. **Volume leaves a footprint about three hours before:** 1.56× the weekly mean in the hour
-   before the pump, against 0.70× in ordinary hours (excess +0.84, 95 % CI +0.50 … +1.23).
-3. **No follow-through after the pump hour closes:** +24 h median excess +0.20 %, CI −2.15 % …
-   +2.09 %. The move is the hour itself.
-4. **As a predictor the footprint is weak:** an hour with volume ≥ 2× its weekly mean is
-   followed by a pump in 0.58 % of cases, 4.5× the base rate, yet more than 99 % false alarms.
-5. **Funding shows no short squeeze;** top traders leaning short before a rally is a
-   hypothesis on six days of long/short history, to check as it accumulates.
-
-## Data quality in one screen
-
-Full report: [docs/data_quality_report.md](docs/data_quality_report.md).
-
-- **Stop vs warn:** 151 stop tests for what breaks a model (keys, NULLs, OHLC, ratios that do
-  not match their shares); 13 warn tests for properties of the source (missing hours,
-  skipped funding settlements, revised history, spot vs futures price, anomalous volume).
-- **Found in real APIs:** a funding settlement Binance skipped for 20 of 21 contracts, open
-  interest that pages backwards and disappears after 30 days, long/short shares rounded so
-  that a fixed tolerance raises 963 false alarms, a contract quoted per 1 000 coins.
-- **The checks are checked:** findings live in the `DQ` schema, every run is logged by a
-  dbt hook, a reconciliation test proves the log matches the findings tables, and every test
-  was broken on purpose (mutation testing) before it was trusted.
-- **Shown live:** a resent candle with `high` and `low` swapped stopped the DAG at the stop
-  test and sent one Telegram message pointing at the offending row.
-
-## Screenshots
-
-Taken on the Snowflake original; the port's dashboard, DAG and alerts are the same.
-
-**Dashboard, pumps.** 198 episodes over a year, split into single-coin pumps and market
-moves; filters by scope, coin, date and threshold.
-
-![Pumps tab: counters and the timeline of episodes](docs/images/dashboard_pumps.png)
-
-**One event, hour by hour:** price against the start and volume against its weekly mean,
-from 24 hours before the pump to 24 hours after.
-
-![One pump episode hour by hour](docs/images/dashboard_event.png)
-
-**Dashboard, profile ±24 h:** the median pump against the median ordinary hour of the same
-coins, here price against the start; the band is the middle half of the pumps. Other
-metrics: volume, taker buy share, funding, open interest, long/short.
-
-![Profile tab: median price around 198 pumps against ordinary hours](docs/images/dashboard_profile.png)
-
-**Dashboard, data quality:** the newest dbt build, and how far each dataset reaches.
-
-![Data quality tab: checks of the newest build and coverage per dataset](docs/images/dashboard_quality.png)
-
-**Airflow:** the last ten runs, every task green; a pink square is an extract with nothing
-new (exit code 99 → skipped: funding settles every 4 or 8 hours).
-
-![Airflow grid of the crypto_pipeline DAG](docs/images/airflow_dag.png)
-
-**Telegram alert** from the week 4 demonstration: the failed stop test, the row count and
-the query that shows the offending row, plus the warnings that ran before the stop.
-
-<img src="docs/images/telegram_alert.png" alt="Telegram alert for a failed dbt build" width="420">
+| Dashboard | Streamlit 1.67, DuckDB, Altair |
+| Questions in plain language | MCP 2.3 (stdio, read-only), Claude Desktop |
+| Quality of the code | pytest (650 tests + 78 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
 
 ## Run it
 
-**Prerequisites.** Docker Desktop. No accounts and no keys: the warehouse is a local file.
+**Prerequisites.** Docker Desktop with about 6 GB of memory for WSL. No accounts and no paid
+APIs: the warehouse is a local file.
 
 1. Copy [.env.example](.env.example) to `.env` and fill it in (it says what each value is).
 2. From the repo root:
@@ -162,20 +242,20 @@ docker compose up -d
 docker compose --profile dashboard up -d dashboard
 ```
 
-Then in the Airflow UI at http://127.0.0.1:8090 unpause `crypto_pipeline` and trigger it
-once: on an empty landing zone the extracts fetch a year of candles and funding and 30 days
-of open interest and long/short, then the run loads, builds, tests and exports. The
-dashboard at http://127.0.0.1:8502 shows the data. The DAG then runs every 3 hours at :07 UTC.
+3. Fill the landing zone with the archive once (hours; it writes a marker the daily runs
+   respect): `docker compose run --rm project python -m ingestion.extract_archive --backfill`.
+4. In the Airflow UI at http://127.0.0.1:8090 unpause `crypto_pipeline`. Each run
+   extracts what is new, loads, builds, tests and exports; the 00:07 UTC run also decides
+   the day. The dashboard is at http://127.0.0.1:8502.
 
-Run manual commands (`docker compose run --rm project ...`) only between DAG runs: DuckDB
-allows one writer.
+Manual commands (`docker compose run --rm project ...`) only between DAG runs: DuckDB
+allows one writer. After a change to `ingestion/` or `dbt/`, rebuild the image and run
+`docker compose up -d`: the code is baked into it.
 
-**Without Docker**, from an existing export in `data/marts/`:
+**MCP server** (Claude Desktop, local `.venv` only): [docs/mcp.md](docs/mcp.md).
 
-```powershell
-pip install -r requirements-dashboard.txt
-python -m analysis.pump_findings
-```
+**Research tools:** `python -m research.event_study "<query>" --side long|short` (the
+history of one situation), the weekly engine `python -m research.engine`.
 
 ## Checks
 
@@ -189,31 +269,32 @@ docker run --rm --entrypoint python crypto-market-dwh-duckdb:test -m pytest -q t
 The test image runs the same suite on Linux; the last command runs the DAG and alert tests
 with Airflow's own interpreter.
 
-- **Against Snowflake:** `python -m analysis.compare_baseline` (every layer on the baseline's
-  input) and `python -m analysis.compare_export` (the marts row by row against an export of
-  the original on the same input).
-- **Determinism:** two full `dbt build` runs on the same RAW give equal fingerprints (row
-  count and row hashes) for every table except the append-only DQ journals
-  (`dq.dbt_node_results`, `dq.dq_check_results`, `dq.dbt_invocations`: duration and
-  slowest models of each dbt call), which gain one build's rows (source note 127). A
-  build over 15 minutes sends a ⚠️ with its slowest models.
+- **Against Snowflake:** `python -m analysis.compare_baseline` and
+  `python -m analysis.compare_export` (the first study's layers and marts against the
+  baseline on the same input).
+- **Determinism:** two full `dbt build` runs on the same RAW give equal fingerprints for
+  every table except the append-only DQ journals (source note 127).
+- **Incremental = full:** the incremental hourly models were checked against a full
+  rebuild: 0 differing rows.
 
 ## Repository
 
 | Path | What |
 |---|---|
-| [ingestion/](ingestion/) | Binance clients, extracts, landing zone batches, loader, export, environment check |
-| [dbt/](dbt/) | models (staging, intermediate, marts, DQ), tests, macros, DQ log hooks |
+| [ingestion/](ingestion/) | Binance archive and API clients, market-regime sources, liquidations collector, landing zone batches, loader, export |
+| [dbt/](dbt/) | staging, intermediate (universe, features, labels, structure, regime), marts, DQ, tests, macros |
 | [dags/](dags/) | the pipeline DAG and the alerting package |
+| [research/](research/) | walk-forward protocol, placebo, guarded holdout, event study, hypothesis engine (grammar, gates), instruments, ledger |
+| [signals/](signals/) | forward test (registry, frozen models, chained log), candidates (gates 6–7), screener, monitor, Telegram messages |
+| [mcp_server/](mcp_server/) | read-only MCP server: today, candidates, rule, monitor, dq, symbol |
 | [dashboard/](dashboard/) | Streamlit app and its data layer |
-| [research/](research/) | signal research: walk-forward protocol, placebo, guarded holdout ([docs/signal_research.md](docs/signal_research.md)); hypothesis engine: rule grammar through gates 1-5, weekly; survivors followed as candidates in [signals/candidates.py](signals/candidates.py) ([docs/hypothesis_engine.md](docs/hypothesis_engine.md)) |
-| [signals/](signals/) | forward test: registered versions, frozen models, chained signal log, Telegram ([docs/forward_test.md](docs/forward_test.md)) |
-| [mcp_server/](mcp_server/) | local read-only MCP server for Claude Desktop: today's morning, candidates, monitor, DQ, one coin ([docs/mcp.md](docs/mcp.md)) |
-| [analysis/](analysis/) | the findings report; comparisons with the Snowflake baseline and export; landing zone fingerprint |
+| [config/](config/) | first-study symbols, universe exclusions, signal definitions, candidate promotions (the owner's confirmations) |
+| [analysis/](analysis/) | the first study's findings; comparisons with the Snowflake baseline |
 | [tests/](tests/), [tests_airflow/](tests_airflow/) | Python tests; DAG and alert tests |
-| [docs/](docs/) | findings, data quality report, source notes, Snowflake baseline and the port's comparisons; user guide for the daily messages, dashboard and MCP (Russian): [docs/user_guide_ru.md](docs/user_guide_ru.md) |
+| [docs/](docs/) | user guide, design of each stage, findings, data quality, source notes, port checks |
 
 ## Footprint
 
-A run takes about 75 seconds including the extracts. The warehouse file is about 190 MB and
-levels off: dbt recreates every table, and DuckDB reuses the freed blocks (source note 126).
+A regular run takes 10–12 minutes, most of it the archive download; the dbt build takes
+about 3 minutes (incremental hourly models). The warehouse file is about 14 GB and is a
+cache; `data/signals` (the logs) is not, and is backed up daily.

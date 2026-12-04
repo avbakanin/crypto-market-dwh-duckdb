@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from tests.factories import EXPORT_ID, make_mart_rows, write_mart_export
+from tests.factories import EXPORT_ID, _check, make_mart_rows, write_mart_export
 
 APP = str(Path(__file__).resolve().parents[1] / "dashboard" / "app.py")
 
@@ -44,6 +44,21 @@ def test_page_shows_the_export_and_every_tab(
     assert [t.label for t in app.tabs] == labels
     assert app.metric[0].label == "Events" and app.metric[0].value == "4"
     assert "Checks that need a look" in [s.value for s in app.subheader]
+
+
+def test_a_check_gone_from_the_project_is_not_a_problem_of_the_newest_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = make_mart_rows()
+    gone = _check("b1", "2026-11-23 21:08", "build", "gone_check", "fail", is_latest=True)
+    rows["dq_check_results"].append(gone)
+    write_mart_export(tmp_path, rows=rows, exported_at=datetime.now(UTC))
+    app = run_app(tmp_path, monkeypatch)
+    frames = [d.value for d in app.dataframe if "check_label" in d.value.columns]
+    problems, everything = frames  # checks that need a look, then all checks
+    assert "gone_check" not in problems["check_label"].tolist()
+    assert "accepted_values_interval" in problems["check_label"].tolist()
+    assert "gone_check" in everything["check_label"].tolist()  # still listed under all checks
 
 
 def test_filters_change_the_events(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

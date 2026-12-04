@@ -99,10 +99,11 @@ def connection(directory: str) -> duckdb.DuckDBPyConnection:
 
 
 def header(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
-    st.title("Crypto market pumps")
+    st.title("Crypto market signals")
     st.caption(
-        "What happens to volume, funding and positioning in the 24 hours around a rise of "
-        "5 % or more in one hour, on 23 liquid coins of Binance (spot and USD-M futures)."
+        "Binance USD-M perpetuals, the top-100 by turnover: a forward paper test of frozen "
+        "models, rule candidates from the hypothesis engine, their monitoring and the data "
+        "quality behind them. Pumps and Profile: the first study, 23 liquid coins hour by hour."
     )
     as_of = data.data_as_of(con, snapshot)
     st.markdown(
@@ -481,7 +482,8 @@ def dq_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
 
     checks = data.check_status(con)
     checks = checks.assign(status=checks["status"].map(lambda s: STATUS_LABELS.get(s, s)))
-    problems = checks[checks["status"] != STATUS_LABELS["pass"]]
+    # The newest build's problems: a check gone from the project keeps its last result.
+    problems = checks[(checks["status"] != STATUS_LABELS["pass"]) & checks["in_latest_build"]]
     st.subheader("Checks that need a look" if not problems.empty else "All checks pass")
     check_columns = {
         "check_label": "Check",
@@ -693,7 +695,7 @@ def monitor_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Crypto market pumps", page_icon="📈", layout="wide")
+    st.set_page_config(page_title="Crypto market signals", page_icon="📈", layout="wide")
     try:
         snapshot = data.latest_snapshot(MARTS_DIR)
     except data.SnapshotError as exc:
