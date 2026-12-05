@@ -168,6 +168,27 @@ and short separately and become candidates only in B5. Expected outcome, stated 
 or none. If none, that is the result: no second pass, no new levels or features, without
 the owner's decision.
 
+### Result of btc_v1 (run `20261205T195615Z`, 2026-12-05): no survivor
+
+| Cadence / side | Rules | Gate 1 | Gate 2 | Gate 3 (BH) | Gates 4-5, perpetual era |
+| --- | --- | --- | --- | --- | --- |
+| 1d long | 1 248 | 861 | 186 | 0 | 0 |
+| 1d short | 1 248 | 119 | 16 | 0 | 0 |
+| 3h long | 432 | 237 | 16 | 0 | 0 |
+| 3h short | 432 | 25 | 0 | 0 | 0 |
+
+- No long and no short signal. 218 rules reached validation; 134 kept a positive mean
+  there and 17 had p < 0.05, about what 218 tries give by chance (11); the smallest p is
+  0.004, BH q 0.38. Nothing reached the placebo or the perpetual-era check.
+- Discovery is BTC's drift: 1d longs pass gate 1 for 69 % of rules, shorts for 10 %; the
+  robustness gate then removes most longs by a losing year (577) or a neighbour (220).
+- Closest to passing (for the record, not a signal): low 30-day volatility (`rv_30d <
+  q30`) with a rise (`ret_7d` or `close_to_sma20 > q80`) -> long 7-14 d, validation mean
+  +2.5 .. +4.4 % a trade on 86-92 events. It would still have had to beat the drift in the
+  placebo.
+- Per the pre-registration: no second pass, no new features or levels, without the owner's
+  decision. The ledger has 34 976 hypotheses (31 616 + 3 360 `btc:`).
+
 ## Stages
 
 | | What | State |
@@ -175,5 +196,5 @@ the owner's decision.
 | B1 | 10-year hourly history, splice, DQ | done 2026-12-05 |
 | B2 | BTC features (daily, 3-hourly) and labels, leakage tests | done 2026-12-05 |
 | B3 | BTC tab, morning block, MCP `btc` | done 2026-12-05 |
-| B4 | grammar `btc_v1` pre-registration and run, gates 1-5 | |
+| B4 | grammar `btc_v1` pre-registration and run, gates 1-5 | done 2026-12-05: no survivor |
 | B5 | candidates, forward clock, intraday alerts | |
