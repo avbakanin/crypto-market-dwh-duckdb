@@ -85,7 +85,7 @@ def synthetic_candidates() -> list[g2.Candidate]:
 
 def test_power_table_separates_a_planted_effect_from_noise_and_rare_rules() -> None:
     panel = btc_panel("1d", 7, long=0.05)
-    panel = panel[panel["decision_date"] < pd.Timestamp(bp.VALIDATION_START)]
+    panel = panel.loc[(panel["decision_date"] < pd.Timestamp(bp.VALIDATION_START)).to_numpy()]
     table = bp.power_table(panel, synthetic_candidates(), family_size=250, s=FAST)
     assert table["detectable"].tolist() == [True, False, False, False]
     assert table["reason"].tolist()[1:] == ["power", "events", "mean <= 0"]
@@ -121,7 +121,9 @@ def test_power_reads_nothing_from_validation_on() -> None:
     con.register("l", labels)
     con.execute("create table marts.fct_btc_forward_returns as select * from l")
     panel = bp.read_daily_panel(con, bp.VALIDATION_START, [1])
-    assert panel["decision_date"].max() == pd.Timestamp("2021-12-31")
-    assert panel["exit_1"].max() < pd.Timestamp("2022-01-01", tz="UTC")
-    assert panel["nl_1"].isna().sum() == 1  # 12-31's label exits on 2022-01-01: not read
+    assert bool(panel["decision_date"].max() == pd.Timestamp("2021-12-31"))
+    assert bool(panel["exit_1"].max() < pd.Timestamp("2022-01-01", tz="UTC"))
+    assert (
+        np.isnan(panel["nl_1"].to_numpy(dtype=float)).sum() == 1
+    )  # 12-31's label exits on 2022-01-01: unread
     assert {"downtrend", "funding_hot"} <= set(panel.columns)

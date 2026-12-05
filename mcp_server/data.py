@@ -526,7 +526,10 @@ def btc(store: Store, cadence: str = "1d", horizon: str | None = None) -> dict[s
             "of the whole history; neighbouring outcomes overlap; with ~40 features some "
             "quintile looks good by chance. feature_mean_long = always long over the "
             "decisions that have the feature. lev_*_p10 = the highest isolated leverage 90 % "
-            "of those positions survived (1 % maintenance)."
+            "of those positions survived (1 % maintenance). risk: per horizon the "
+            "forecast sigma of the hold's log return (sigma_event with FOMC / CPI inside "
+            "it) and lev_<side>_p90/95/99 = the leverage that survives that share of "
+            "positions (mart_btc_risk, checked out of sample)."
         ),
         "daily": jsonable(marts.btc_latest(con, "1d")),
         "intraday": jsonable(marts.btc_latest(con, "3h")),
@@ -535,4 +538,5 @@ def btc(store: Store, cadence: str = "1d", horizon: str | None = None) -> dict[s
         "always": jsonable(marts.btc_baseline(con, cadence, horizon)),
         "situation": records(situation),
         "survival": records(marts.btc_survival(con, cadence, horizon)),
+        "risk": records(marts.btc_risk(con)) if marts.has_btc_risk(snapshot) else None,
     }

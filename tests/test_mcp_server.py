@@ -21,6 +21,7 @@ from mcp_server.server import build_server
 from tests.factories import (
     EXPORTED_AT,
     _check,
+    make_btc_risk_rows,
     make_btc_rows,
     make_mart_rows,
     write_mart_export,
@@ -457,12 +458,13 @@ def test_btc_answers_the_state_situation_and_survival(root: Path) -> None:
     write_mart_export(
         root / "data" / "marts",
         export_id="20261205T120000Z",
-        rows=mart_rows() | make_btc_rows(),
+        rows=mart_rows() | make_btc_rows() | make_btc_risk_rows(),
         exported_at=EXPORTED_AT,
     )
     store = Store(root)
     try:
         answer = data.btc(store, " 3H ")
+        assert [r["horizon_hours"] for r in answer["risk"]] == [4, 12, 24, 72, 168, 336]
         assert (answer["cadence"], answer["horizon"]) == ("3h", "24h")
         assert answer["intraday"]["close_price"] == 90_039
         assert answer["daily"]["decision_date"] == "2026-11-09"

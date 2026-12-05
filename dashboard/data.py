@@ -14,6 +14,7 @@ decimal in the files where the warehouse keeps them decimal.
 from __future__ import annotations
 
 import json
+import math
 import re
 import statistics
 from collections.abc import Mapping
@@ -102,6 +103,8 @@ REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
 BTC_DAILY = "mart_btc_daily"
 BTC_3H = "mart_btc_3h"
 BTC_TABLES = (BTC_DAILY, BTC_3H)
+BTC_RISK = "mart_btc_risk"  # expected volatility and surviving leverage (optional table)
+BTC_RISK_HORIZONS = {4: "4 h", 12: "12 h", 24: "24 h", 72: "3 d", 168: "7 d", 336: "14 d"}
 BTC_DAILY_FEATURES: dict[str, str] = {
     "ret_1d": "return 1 d",
     "ret_7d": "return 7 d",
@@ -198,6 +201,10 @@ BTC_COLUMNS: dict[str, frozenset[str]] = {
     | btc_outcome_columns("3h")
     | {"decision_time", "close_price", "hour_of_day", "era"},
 }
+BTC_RISK_COLUMNS = frozenset(
+    {"decision_time", "horizon_hours", "sigma", "sigma_event", "events_in_window"}
+    | {f"lev_{side}_p{p}" for side in ("long", "short") for p in (90, 95, 99)}
+)
 
 # Exports made before a table existed lack it; the page shows what it can without it.
 OPTIONAL_COLUMNS: dict[str, frozenset[str]] = {
@@ -391,6 +398,8 @@ OPTIONAL_COLUMNS: dict[str, frozenset[str]] = {
     ),
     # The BTC track's tab, exported since 2026-12-05.
     **BTC_COLUMNS,
+    # BTC's expected volatility and leverage, exported since 2026-12-05 (B4b).
+    BTC_RISK: BTC_RISK_COLUMNS,
 }
 FUNNEL = "mart_hypothesis_funnel"
 CANDIDATE_STATUS = "mart_candidate_status"
@@ -1201,6 +1210,30 @@ def event_path(
 
 def has_btc(snapshot: Snapshot) -> bool:
     return all(table in snapshot.tables for table in BTC_TABLES)
+
+
+def has_btc_risk(snapshot: Snapshot) -> bool:
+    return BTC_RISK in snapshot.tables
+
+
+def btc_risk(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """The newest decision's expected volatility (sigma, and sigma_event with the FOMC / CPI
+    releases inside the hold) and the leverage a long or short survived with probability
+    90 / 95 / 99 %, one row per horizon (mart_btc_risk, docs/btc_track.md)."""
+    return frame(
+        con,
+        f"SELECT * FROM {BTC_RISK} WHERE decision_time = "
+        f"(SELECT max(decision_time) FROM {BTC_RISK}) ORDER BY horizon_hours",
+    )
+
+
+def leverage_text(lev: float | None) -> str:
+    """A surviving leverage, rounded down (a safe side): '<1x' when none survives."""
+    if lev is None or pd.isna(lev):
+        return "-"
+    if lev < 1:
+        return "<1x"
+    return f"{math.floor(lev)}x" if lev >= 10 else f"{math.floor(lev * 10) / 10:.1f}x"
 
 
 def btc_source(cadence: str) -> tuple[str, str, dict[str, str]]:

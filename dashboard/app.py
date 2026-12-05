@@ -852,6 +852,9 @@ def btc_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     cols[6].metric("vol 30 d, a year", MISSING if rv is None else f"{rv * 365**0.5:.0%}")
     cols[7].metric("DVOL", MISSING if day["dvol_btc"] is None else f"{day['dvol_btc']:.0f}")
 
+    if data.has_btc_risk(snapshot):
+        btc_risk_table(data.btc_risk(con))
+
     btc_price_chart(data.btc_price_history(con))
 
     left, right = st.columns(2)
@@ -917,6 +920,36 @@ def btc_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         "No BTC rule is registered yet: the pre-registered grammar btc_v1 and its gates are "
         "stage B4 (docs/btc_track.md)."
     )
+
+
+def btc_risk_table(risk: pd.DataFrame) -> None:
+    """Expected volatility and the leverage that survives, per hold (mart_btc_risk)."""
+    if risk.empty:
+        return
+    st.subheader("Expected volatility and leverage")
+    st.caption(
+        f"Decision {utc_text(risk['decision_time'].iloc[0])}. Sigma: the forecast standard "
+        "deviation of the hold's return (HAR / EWMA on hourly realized variance, fit "
+        "2016-2025H1); with events: FOMC and CPI inside the hold add their measured extra "
+        "variance. Leverage: the highest isolated leverage (1 % maintenance) whose "
+        "liquidation the adverse move of 90 / 95 / 99 % of positions did not reach; out of "
+        "sample (2022-2025H1) 89-94 / 93-97 / 98.5-100 % survived. Context, not a signal."
+    )
+    lev = data.leverage_text
+    table = pd.DataFrame(
+        {
+            "hold": [data.BTC_RISK_HORIZONS[int(h)] for h in risk["horizon_hours"]],
+            "sigma": risk["sigma"].map(lambda v: f"±{v:.1%}"),
+            "with events": risk["sigma_event"].map(lambda v: f"±{v:.1%}"),
+            "events": risk["events_in_window"].fillna(""),
+            **{
+                f"{side} {p} %": risk[f"lev_{side}_p{p}"].map(lev)
+                for side in ("long", "short")
+                for p in (90, 95, 99)
+            },
+        }
+    )
+    show_table(table, hide_index=True, width="stretch")
 
 
 def btc_price_chart(history: pd.DataFrame) -> None:

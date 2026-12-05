@@ -305,6 +305,49 @@ registered were never evaluated on validation and are not in the ledger (34 976)
 pre-registration: no second pass, no new candidates or levels, without the owner's
 decision.
 
+## Volatility and leverage (B4b)
+
+Expected volatility of BTC over 4 / 12 / 24 hours and 3 / 7 / 14 days and the leverage a
+long or short survives, per 3-hourly decision: `mart_btc_risk` (exported; the BTC tab, the
+`₿ BTC` block, MCP `btc`, the BTC message). CONTEXT, not a signal.
+
+- **Inputs** (`int_btc__rv_3h`, candles to T-1h on a dense hourly grid): mean squared hourly
+  log return over 24 / 168 / 720 hours, and an EWMA of squared returns (closed form
+  lambda^t * sum(lambda^-k r2_k): exact for lambda near 1, it would overflow for lambda <
+  ~0.993 over ten years, so a stop test checks it is finite).
+- **Models** (`research/btc_vol.py`, seed `config/btc_vol_model.csv`): HAR in logs and EWMA,
+  one fit per hold, on 2016-2021, tested on 2022-01 .. 2025-06 (the holdout's realized
+  variance unread). Rule fixed before the test: HAR unless EWMA's QLIKE is > 5 % lower.
+  The chosen model is refit on 2016-01 .. 2025-06. A longer hold's variance is at least a
+  shorter one's (a running maximum over the holds).
+- **Events**: an FOMC or CPI release inside the hold adds (ratio² - 1) x its window of normal
+  hourly variance, the ratio being BTC's mean absolute return after such releases against
+  ordinary days (`mart_market_event_summary`: FOMC 2.5 over 4 h, 1.6 over 24 h; CPI 1.5 /
+  1.2): the 4-hour ratio for a hold under 24 hours, else the larger effect.
+- **Leverage** (seed `config/btc_mae_quantiles.csv`): a trade's MAE (`fct_btc_forward_returns`)
+  in sigmas of its forecast; the lower quantile at 1 - p gives the adverse move p of trades
+  stayed above, and the leverage whose liquidation distance (1 / L - 1 % maintenance) it
+  does not reach, rounded down. Below 1x (2017-2021 at 99 %) no leveraged position
+  survives.
+
+Test 2022-01 .. 2025-06 of the models fit on 2016-2021 (`docs/btc_vol_check.csv`); survived =
+the share of test trades whose MAE stayed above the fit period's quantile (target 90 / 95 /
+99 %):
+
+| Hold | QLIKE HAR | QLIKE EWMA (lambda) | Model | log R² | Long survived 90 / 95 / 99 % | Short survived 90 / 95 / 99 % |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4 h | 0.918 | 0.971 (0.985) | HAR | 0.27 | 89.3% / 94.9% / 99.1% | 88.7% / 94.3% / 98.9% |
+| 12 h | 0.588 | 0.653 (0.985) | HAR | 0.31 | 90.1% / 95.2% / 99.2% | 89.1% / 93.8% / 99.1% |
+| 24 h | 0.451 | 0.513 (0.985) | HAR | 0.31 | 90.2% / 95.4% / 99.3% | 89.1% / 95.0% / 99.1% |
+| 3 d | 0.312 | 0.338 (0.997) | HAR | 0.30 | 91.0% / 95.9% / 99.3% | 91.0% / 95.2% / 99.1% |
+| 7 d | 0.246 | 0.263 (0.997) | HAR | 0.31 | 92.2% / 96.0% / 98.5% | 93.8% / 97.0% / 99.6% |
+| 14 d | 0.235 | 0.190 (0.999) | EWMA | 0.17 | 88.5% / 93.0% / 100.0% | 93.2% / 96.4% / 99.6% |
+
+HAR wins 4 hours .. 7 days, EWMA 14 days (QLIKE 0.188 with the running maximum). The forecast
+explains about a quarter to a third of the log realized variance (typical for BTC); the
+leverage is calibrated out of sample within 1-4 points of its target. SQL and Python agree
+to 1e-14 on every decision.
+
 ## Stages
 
 | | What | State |
@@ -313,5 +356,5 @@ decision.
 | B2 | BTC features (daily, 3-hourly) and labels, leakage tests | done 2026-12-05 |
 | B3 | BTC tab, morning block, MCP `btc` | done 2026-12-05 |
 | B4 | grammar `btc_v1` pre-registration and run, gates 1-5 | done 2026-12-05: no survivor |
-| B4b | on-chain data (CoinMetrics), reconnaissance on discovery, grammar `btc_v2` with power | done 2026-12-05: 0 of 26 detectable, none registered |
+| B4b | on-chain data (CoinMetrics), reconnaissance on discovery, grammar `btc_v2` with power; volatility forecast and leverage | done 2026-12-05: 0 of 26 detectable, none registered; `mart_btc_risk` |
 | B5 | candidates, forward clock, intraday alerts | |

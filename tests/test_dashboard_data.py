@@ -21,6 +21,7 @@ from ingestion.warehouse import connect
 from tests.factories import (
     EXPORT_ID,
     EXPORTED_AT,
+    make_btc_risk_rows,
     make_btc_rows,
     make_mart_rows,
     utc,
@@ -520,6 +521,33 @@ def btc_con(tmp_path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
     connection = data.open_snapshot(snap)
     yield connection
     connection.close()
+
+
+def test_btc_risk_is_the_newest_decision_per_horizon(tmp_path: Path) -> None:
+    write_mart_export(tmp_path, rows=make_mart_rows() | make_btc_rows() | make_btc_risk_rows())
+    snap = data.latest_snapshot(tmp_path)
+    assert snap is not None and data.has_btc_risk(snap)
+    con = data.open_snapshot(snap)
+    try:
+        risk = data.btc_risk(con)
+    finally:
+        con.close()
+    assert risk["horizon_hours"].tolist() == [4, 12, 24, 72, 168, 336]
+    assert risk["sigma"].tolist() == pytest.approx([0.01 * k for k in range(1, 7)])  # not 50 %
+    assert risk["events_in_window"].notna().tolist() == [False] * 4 + [True] * 2
+
+
+def test_btc_risk_is_optional_in_an_export(
+    btc_con: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    snap = data.latest_snapshot(tmp_path)
+    assert snap is not None and not data.has_btc_risk(snap)
+
+
+def test_leverage_text_rounds_down() -> None:
+    assert [data.leverage_text(v) for v in (None, 0.99, 1.0, 9.99, 10.0, 12.9)] == [
+        "-", "<1x", "1.0x", "9.9x", "10x", "12x"
+    ]  # fmt: skip
 
 
 def test_btc_situation_takes_the_quintile_of_the_newest_value(

@@ -111,6 +111,7 @@ EXPORTS = (
     # The BTC track's analytics tab (docs/btc_track.md).
     MartExport("mart_btc_daily", "marts.mart_btc_daily", "decision_date"),
     MartExport("mart_btc_3h", "marts.mart_btc_3h", "decision_time"),
+    MartExport("mart_btc_risk", "marts.mart_btc_risk", "decision_time, horizon_hours"),
 )
 
 INTEGER_TYPES = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})

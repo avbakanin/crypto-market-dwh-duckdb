@@ -9,7 +9,14 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from tests.factories import EXPORT_ID, _check, make_btc_rows, make_mart_rows, write_mart_export
+from tests.factories import (
+    EXPORT_ID,
+    _check,
+    make_btc_risk_rows,
+    make_btc_rows,
+    make_mart_rows,
+    write_mart_export,
+)
 
 APP = str(Path(__file__).resolve().parents[1] / "dashboard" / "app.py")
 
@@ -294,3 +301,17 @@ def test_btc_tab_of_an_export_before_the_track(
     write_mart_export(tmp_path, exported_at=datetime.now(UTC))
     app = run_app(tmp_path, monkeypatch)
     assert "This export has no BTC tables yet." in [i.value for i in app.info]
+
+
+def test_btc_tab_shows_expected_volatility_and_leverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = make_mart_rows() | make_btc_rows() | make_btc_risk_rows()
+    write_mart_export(tmp_path, rows=rows, exported_at=datetime.now(UTC))
+    app = run_app(tmp_path, monkeypatch)
+    assert not app.exception
+    assert "Expected volatility and leverage" in [s.value for s in app.subheader]
+    risk = next(df.value for df in app.dataframe if "hold" in df.value.columns)
+    assert risk["hold"].tolist() == ["4 h", "12 h", "24 h", "3 d", "7 d", "14 d"]
+    assert risk.iloc[0]["long 95 %"] == "9.9x" and risk.iloc[0]["long 99 %"] == "<1x"
+    assert risk.iloc[5]["events"] == "FOMC 11-06 19:00"

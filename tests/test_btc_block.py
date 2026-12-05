@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 from signals import btc
-from tests.factories import make_btc_rows
+from tests.factories import make_btc_risk_rows, make_btc_rows
 
 
 @pytest.fixture
@@ -40,6 +40,20 @@ def test_block_of_the_newest_decision_day(con: duckdb.DuckDBPyConnection) -> Non
     # close_to_sma200 is 0.1 on every row: one quintile, every decision.
     assert "close vs SMA 200 +10% (percentile 100%): long -0.2% (wins 45%, n 38)" in text
     assert len(lines) == 8
+
+
+def test_block_with_the_risk_mart(con: duckdb.DuckDBPyConnection) -> None:
+    for table, records in make_btc_risk_rows().items():
+        con.register("frame", pd.DataFrame(records))
+        con.execute(f"create table marts.{table} as select * from frame")
+        con.unregister("frame")
+    text = btc.section(con, date(2026, 11, 9))
+    assert text is not None
+    assert "Expected move (1 sigma) · leverage surviving 95 / 99 %:" in text
+    assert "  4 h ±1.0%: long 9.9x / <1x, short 3.2x / 1.0x" in text  # rounded down
+    assert "  14 d ±6.6%: long 9.9x / <1x, short 3.2x / 1.0x" in text  # sigma_event
+    assert "  incl. FOMC 11-06 19:00 (UTC) in the hold" in text
+    assert len(text.splitlines()) == 8 + 8
 
 
 def test_no_block_before_the_day_has_features(con: duckdb.DuckDBPyConnection) -> None:

@@ -192,13 +192,15 @@ def test_coinmetrics_follows_pages_and_resumes_after_the_watermark(tmp_path: Pat
     assert [r["time"][:10] for r in rows][0] == "2013-01-01" and len(rows) == 7
     assert rows[0]["FlowInExNtv-status"] == "flash"  # kept as received
     assert read_manifest(batch)["symbols"]["BTC"]["last_ms"] == em.day_ms("2013-01-07")
-    assert source.calls[0][1]["metrics"] == ",".join(em.COINMETRICS_METRICS)
+    first_params = source.calls[0][1]
+    assert first_params is not None and first_params["metrics"] == ",".join(em.COINMETRICS_METRICS)
     assert em.extract_coinmetrics(source, cm_now(7) + 1000, tmp_path) is None  # type: ignore[arg-type]
     source.days = 8
     later = em.extract_coinmetrics(source, cm_now(8), tmp_path)  # type: ignore[arg-type]
     assert later is not None
     assert [r["time"][:10] for r in records(later, em.COINMETRICS_FILE)] == ["2013-01-08"]
-    assert source.calls[-1][1]["start_time"] == "2013-01-08"
+    last_params = source.calls[-1][1]
+    assert last_params is not None and last_params["start_time"] == "2013-01-08"
 
 
 def test_coinmetrics_stops_at_the_first_day_missing_a_metric(tmp_path: Path) -> None:

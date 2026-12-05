@@ -36,6 +36,31 @@ def leverage(mae_p10: Any) -> str:
     return "-" if lev is None else f"{lev:.1f}x"
 
 
+def risk_lines(con: duckdb.DuckDBPyConnection) -> list[str]:
+    """Expected move (1 sigma, with the FOMC / CPI inside the hold) and the leverage a long
+    or short survived with 95 / 99 % probability, per horizon; [] without mart_btc_risk."""
+    found = con.execute(
+        "select count(*) from information_schema.tables where table_name = ?", [marts.BTC_RISK]
+    ).fetchone()
+    if not found or not found[0]:
+        return []
+    risk = marts.btc_risk(con)
+    if risk.empty:
+        return []
+    lines = ["Expected move (1 sigma) · leverage surviving 95 / 99 %:"]
+    lev = marts.leverage_text
+    for r in risk.to_dict("records"):
+        lines.append(
+            f"  {marts.BTC_RISK_HORIZONS[int(r['horizon_hours'])]} ±{r['sigma_event']:.1%}: "
+            f"long {lev(r['lev_long_p95'])} / {lev(r['lev_long_p99'])}, "
+            f"short {lev(r['lev_short_p95'])} / {lev(r['lev_short_p99'])}"
+        )
+    events = sorted({e for v in risk["events_in_window"].dropna() for e in str(v).split(", ")})
+    if events:
+        lines.append(f"  incl. {', '.join(events)} (UTC) in the hold")
+    return lines
+
+
 def section(con: duckdb.DuckDBPyConnection, day: date) -> str | None:
     """The block of decision day `day`, or None before its features exist. `con` resolves
     the marts' bare names (search_path marts, or a snapshot of the export)."""
@@ -60,6 +85,7 @@ def section(con: duckdb.DuckDBPyConnection, day: date) -> str | None:
         extra.append(f"funding 7 d {percent(latest['funding_7d'], signed=True)}")
     if extra:
         lines.append(" · ".join(extra))
+    lines += risk_lines(con)
     base = marts.btc_baseline(con, "1d", HORIZON)
     lines.append("Next 14 d after a decision since 2015, net of costs and funding:")
     lines.append(

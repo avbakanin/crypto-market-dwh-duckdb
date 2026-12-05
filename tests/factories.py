@@ -571,6 +571,22 @@ for _table, _columns in dashboard_data.BTC_COLUMNS.items():
     MART_SCHEMAS[_table] = pa.schema(
         [(c, _BTC_TYPES.get(c, pa.float64())) for c in sorted(_columns)]
     )
+MART_SCHEMAS[dashboard_data.BTC_RISK] = pa.schema(
+    [
+        ("decision_time", _TS),
+        ("horizon_hours", pa.int32()),
+        ("model", pa.string()),
+        ("sigma", pa.float64()),
+        ("sigma_event", pa.float64()),
+        ("events_in_window", pa.string()),
+        *[
+            (f"{kind}_{side}_p{p}", pa.float64())
+            for side in ("long", "short")
+            for p in (90, 95, 99)
+            for kind in ("mae", "lev")
+        ],
+    ]
+)
 
 
 def make_btc_rows(count: int = 40, labelled: int = 38) -> dict[str, list[dict[str, Any]]]:
@@ -609,6 +625,39 @@ def make_btc_rows(count: int = 40, labelled: int = 38) -> dict[str, list[dict[st
             records.append(row)
         rows[table] = records
     return rows
+
+
+def make_btc_risk_rows() -> dict[str, list[dict[str, Any]]]:
+    """mart_btc_risk: two decisions (2026-11-05 18:00 and 21:00 UTC) x six horizons. The
+    newest: sigma 1 % x the horizon's index (1 .. 6), the 7- and 14-day holds with an FOMC
+    and 10 % more sigma; leverage long 12.5 / 9.9 / 0.5 (p90 / 95 / 99), short 20 / 3.25 /
+    1.0, every horizon. The older decision has sigma 50 %."""
+    records = []
+    for d, decision in enumerate(
+        [datetime(2026, 11, 5, 18, tzinfo=UTC), datetime(2026, 11, 5, 21, tzinfo=UTC)]
+    ):
+        for k, h in enumerate(dashboard_data.BTC_RISK_HORIZONS, start=1):
+            sigma = 0.01 * k if d == 1 else 0.5
+            event = h >= 168
+            records.append(
+                {
+                    "decision_time": decision,
+                    "horizon_hours": h,
+                    "model": "ewma" if h == 336 else "har_log",
+                    "sigma": sigma,
+                    "sigma_event": sigma * 1.1 if event else sigma,
+                    "events_in_window": "FOMC 11-06 19:00" if event else None,
+                    **{f"mae_long_p{p}": -0.05 * k for p in (90, 95, 99)},
+                    **{f"mae_short_p{p}": -0.06 * k for p in (90, 95, 99)},
+                    "lev_long_p90": 12.5,
+                    "lev_long_p95": 9.9,
+                    "lev_long_p99": 0.5,
+                    "lev_short_p90": 20.0,
+                    "lev_short_p95": 3.25,
+                    "lev_short_p99": 1.0,
+                }  # fmt: skip
+            )
+    return {dashboard_data.BTC_RISK: records}
 
 
 def utc(text: str) -> datetime:

@@ -123,3 +123,66 @@ seeds:
           - accepted_values:
               arguments:
                 values: [scheduled, unscheduled]
+
+  - name: btc_vol_model
+    description: >
+      BTC's volatility forecast per horizon (research/btc_vol.py, docs/btc_track.md): the
+      model chosen out of sample (HAR in logs, or EWMA when its QLIKE is > 5 % lower), fit
+      on 2016-01 .. 2025-06; HAR coefficients on log rv_24h / rv_168h / rv_720h and the
+      residual variance (the forecast exp(fit + resid_var / 2) per hour), EWMA's lambda,
+      and the test scores of 2022-01 .. 2025-06 of the model fit on 2016-2021.
+    config:
+      column_types:
+        horizon_hours: integer
+        model: varchar
+        a: double
+        b_day: double
+        b_week: double
+        b_month: double
+        resid_var: double
+        n_fit: integer
+        ewma_lambda: double
+        fit_from: date
+        fit_to: date
+        test_qlike: double
+        test_log_bias: double
+        test_log_r2: double
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            # int_btc__rv_3h computes one EWMA column.
+            expression: "(select count(distinct ewma_lambda) from {{ ref('btc_vol_model') }}) <= 1"
+    columns:
+      - name: horizon_hours
+        data_tests:
+          - unique
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [4, 12, 24, 72, 168, 336]
+                quote: false
+      - name: model
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [har_log, ewma]
+
+  - name: btc_mae_quantiles
+    description: >
+      Lower quantiles of a BTC trade's MAE in units of the forecast sigma (research/btc_vol.py):
+      p of trades stayed above z sigma, per side and horizon, from the trades of 2016-01 ..
+      2025-06 (checked out of sample: docs/btc_vol_check.csv).
+    config:
+      column_types:
+        side: varchar
+        horizon_hours: integer
+        p: double
+        z: double
+        n: integer
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [side, horizon_hours, p]
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "z < 0 and p in (0.9, 0.95, 0.99) and side in ('long', 'short')"
