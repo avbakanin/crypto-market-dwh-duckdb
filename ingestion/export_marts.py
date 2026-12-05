@@ -108,6 +108,9 @@ EXPORTS = (
         "marts.mart_market_event_summary",
         "event_type, grouping, group_value, symbol",
     ),
+    # The BTC track's analytics tab (docs/btc_track.md).
+    MartExport("mart_btc_daily", "marts.mart_btc_daily", "decision_date"),
+    MartExport("mart_btc_3h", "marts.mart_btc_3h", "decision_time"),
 )
 
 INTEGER_TYPES = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})

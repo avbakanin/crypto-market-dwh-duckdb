@@ -1,0 +1,51 @@
+"""The BTC block of the morning message (signals/btc.py) on the BTC tab's marts."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+import pytest
+
+from signals import btc
+from tests.factories import make_btc_rows
+
+
+@pytest.fixture
+def con() -> Iterator[duckdb.DuckDBPyConnection]:
+    connection = duckdb.connect()
+    connection.execute("create schema marts; set search_path = 'marts'")
+    for table, records in make_btc_rows().items():
+        frame = pd.DataFrame(records)
+        connection.register("frame", frame)
+        connection.execute(f"create table marts.{table} as select * from frame")
+        connection.unregister("frame")
+    yield connection
+    connection.close()
+
+
+def test_block_of_the_newest_decision_day(con: duckdb.DuckDBPyConnection) -> None:
+    text = btc.section(con, date(2026, 11, 9))  # the 40th daily decision from 2026-10-01
+    assert text is not None
+    lines = text.splitlines()
+    assert lines[0] == "₿ BTC - context, not a signal"
+    assert lines[1].startswith("90,039 (24 h +3900.0%")  # every feature = 39 in the factory
+    # Every labelled decision: mean (18.5 - 20) / 1000, 17 of 38 win, MAE -10 %: 9.1x.
+    assert "always long -0.2% (wins 45%), 90 % of longs survived 9.1x" in text
+    # rv_30d = the row number: the top quintile, rows 32 .. 37 with outcomes.
+    assert "realized vol 30 d (daily) 74509% a year (percentile 100%): long +1.5% " in text
+    # close_to_sma200 is 0.1 on every row: one quintile, every decision.
+    assert "close vs SMA 200 +10% (percentile 100%): long -0.2% (wins 45%, n 38)" in text
+    assert len(lines) == 8
+
+
+def test_no_block_before_the_day_has_features(con: duckdb.DuckDBPyConnection) -> None:
+    assert btc.section(con, date(2026, 11, 10)) is None
+
+
+def test_a_failure_is_the_block(tmp_path: Path) -> None:
+    text = btc.block(tmp_path / "missing.duckdb", datetime(2026, 11, 9, tzinfo=UTC))
+    assert text is not None and text.startswith("₿ BTC failed: ")

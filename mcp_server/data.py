@@ -497,3 +497,42 @@ def events(store: Store, event_type: str | None = None, last: int = 10) -> dict[
         )
         out["types"][kind] = {"summary": summary, "recent": recent}
     return out
+
+
+# --- btc -----------------------------------------------------------------------------------
+
+
+def btc(store: Store, cadence: str = "1d", horizon: str | None = None) -> dict[str, Any]:
+    """The BTC track's tab (docs/btc_track.md): the newest daily and intraday state, and for
+    one cadence and horizon what followed every decision (always long / short), the
+    decisions in the quintile each feature is in now, and the leverage that survived."""
+    cadence = cadence.strip().lower()
+    if cadence not in marts.BTC_HORIZONS:
+        raise StoreError(f"Unknown cadence {cadence!r}: one of {', '.join(marts.BTC_HORIZONS)}")
+    choices = marts.BTC_HORIZONS[cadence]
+    horizon = choices[-1] if horizon is None else horizon.strip().lower()
+    if horizon not in choices:
+        raise StoreError(f"Unknown horizon {horizon!r} for {cadence}: one of {', '.join(choices)}")
+    snapshot, con = store.open()
+    if not marts.has_btc(snapshot):
+        raise StoreError(f"The BTC tables are not in export {snapshot.export_id}")
+    situation = marts.btc_situation(con, cadence, horizon)
+    return {
+        "export": export_info(snapshot),
+        "notes": (
+            "Context, not a signal. BTCUSDT perpetual; history from 2015 spliced from "
+            "Bitstamp and Binance spot (funding only from 2020). Outcomes net of 14 bps "
+            "and funding, entry at the open of the hour after the decision. Quintiles are "
+            "of the whole history; neighbouring outcomes overlap; with ~40 features some "
+            "quintile looks good by chance. feature_mean_long = always long over the "
+            "decisions that have the feature. lev_*_p10 = the highest isolated leverage 90 % "
+            "of those positions survived (1 % maintenance)."
+        ),
+        "daily": jsonable(marts.btc_latest(con, "1d")),
+        "intraday": jsonable(marts.btc_latest(con, "3h")),
+        "cadence": cadence,
+        "horizon": horizon,
+        "always": jsonable(marts.btc_baseline(con, cadence, horizon)),
+        "situation": records(situation),
+        "survival": records(marts.btc_survival(con, cadence, horizon)),
+    }

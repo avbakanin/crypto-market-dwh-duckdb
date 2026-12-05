@@ -190,6 +190,8 @@ def test_exported_files_are_the_ones_the_readers_expect() -> None:
         "fct_market_event_windows",
         "fct_market_event_path",
         "mart_market_event_summary",
+        "mart_btc_daily",
+        "mart_btc_3h",
     ]
     assert {export.relation.split(".")[0] for export in EXPORTS} == {"marts", "dq"}
     assert all(export.relation.endswith("." + export.name) for export in EXPORTS)

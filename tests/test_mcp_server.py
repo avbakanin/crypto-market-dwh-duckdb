@@ -18,7 +18,13 @@ from mcp.client import Client
 from mcp_server import data
 from mcp_server.data import Store, StoreError, jsonable
 from mcp_server.server import build_server
-from tests.factories import EXPORTED_AT, _check, make_mart_rows, write_mart_export
+from tests.factories import (
+    EXPORTED_AT,
+    _check,
+    make_btc_rows,
+    make_mart_rows,
+    write_mart_export,
+)
 
 H1 = "1111111111111111"  # funding rule, entries
 H2 = "2222222222222222"  # funding rule too, no entries
@@ -401,11 +407,15 @@ def test_smoke_through_an_in_memory_client(store: Store) -> None:
 
     result = anyio.run(run)
     tools = {t.name: t for t in result["tools"]}
-    assert set(tools) == {"today", "candidates", "rule", "monitor", "dq", "symbol", "events"}
+    assert set(tools) == {
+        "today", "candidates", "rule", "monitor", "dq", "symbol", "events", "btc",
+    }  # fmt: skip
     assert all(t.annotations and t.annotations.read_only_hint for t in tools.values())
     params = {p for t in tools.values() for p in t.input_schema.get("properties", {})}
     # no SQL anywhere; event_type is checked against a fixed list
-    assert params == {"date", "rule", "entries", "symbol", "days", "event_type", "last"}
+    assert params == {
+        "date", "rule", "entries", "symbol", "days", "event_type", "last", "cadence", "horizon",
+    }  # fmt: skip
     today = result["today"]
     assert not today.is_error
     assert json.loads(today.content[0].text)["date"] == "2026-12-03"
@@ -441,3 +451,32 @@ def test_events_without_the_tables_says_so(root: Path) -> None:
                       exported_at=datetime.now(UTC))  # fmt: skip
     with pytest.raises(StoreError, match="event tables are not in export 20261204T120000Z"):
         data.events(Store(root))
+
+
+def test_btc_answers_the_state_situation_and_survival(root: Path) -> None:
+    write_mart_export(
+        root / "data" / "marts",
+        export_id="20261205T120000Z",
+        rows=mart_rows() | make_btc_rows(),
+        exported_at=EXPORTED_AT,
+    )
+    store = Store(root)
+    try:
+        answer = data.btc(store, " 3H ")
+        assert (answer["cadence"], answer["horizon"]) == ("3h", "24h")
+        assert answer["intraday"]["close_price"] == 90_039
+        assert answer["daily"]["decision_date"] == "2026-11-09"
+        assert answer["always"]["n"] == 38
+        assert len(answer["situation"]) == 19
+        assert [r["leverage"] for r in answer["survival"]] == [2, 3, 5, 10, 20]
+        with pytest.raises(StoreError, match="Unknown horizon '4h' for 1d"):
+            data.btc(store, "1d", "4h")
+        with pytest.raises(StoreError, match="Unknown cadence"):
+            data.btc(store, "1w")
+    finally:
+        store.close()
+
+
+def test_btc_without_the_tables_says_so(store: Store) -> None:
+    with pytest.raises(StoreError, match="The BTC tables are not in export"):
+        data.btc(store)

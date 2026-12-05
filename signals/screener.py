@@ -174,6 +174,11 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
         print(f"candidates of {day} wait for complete features")
         return args.nothing_new_exit_code
     text = message(day, panel)
+    from signals import btc
+
+    btc_block = btc.block(args.warehouse, now)
+    if btc_block is not None:
+        text = f"{btc_block}\n\n{text}"
     block = events_block(args, now)
     if block is not None:
         text = f"{block}\n\n{text}"

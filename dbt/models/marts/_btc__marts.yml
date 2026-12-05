@@ -31,6 +31,22 @@ models:
               arguments:
                 values: [perp, spot, bitstamp]
 
+  - name: mart_btc_daily
+    description: >
+      One row per BTC decision day: the feature day's bar, the daily features and the
+      1 / 3 / 7 / 14-day outcomes long and short with their MAE (the BTC tab).
+    columns:
+      - name: decision_date
+        data_tests: [unique, not_null]
+
+  - name: mart_btc_3h
+    description: >
+      One row per BTC intraday decision: the feature hour's close, the intraday features and
+      the 4 / 12 / 24-hour outcomes long and short with their MAE (the BTC tab).
+    columns:
+      - name: decision_time
+        data_tests: [unique, not_null]
+
 unit_tests:
   - name: btc_labels_against_hand_computed_trades
     description: >

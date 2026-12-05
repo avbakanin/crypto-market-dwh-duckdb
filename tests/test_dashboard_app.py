@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from tests.factories import EXPORT_ID, _check, make_mart_rows, write_mart_export
+from tests.factories import EXPORT_ID, _check, make_btc_rows, make_mart_rows, write_mart_export
 
 APP = str(Path(__file__).resolve().parents[1] / "dashboard" / "app.py")
 
@@ -40,7 +40,7 @@ def test_page_shows_the_export_and_every_tab(
     assert EXPORT_ID in text
     assert not app.warning  # fresh export
     labels = ["Pumps", "Profile ±24 h", "Data quality", "Signals (paper test)", "Candidates"]
-    labels += ["Monitor", "Events"]
+    labels += ["Monitor", "Events", "BTC"]
     assert [t.label for t in app.tabs] == labels
     assert app.metric[0].label == "Events" and app.metric[0].value == "4"
     assert "Checks that need a look" in [s.value for s in app.subheader]
@@ -270,3 +270,27 @@ def test_events_tab_of_an_export_before_the_calendar(
     write_mart_export(tmp_path, exported_at=datetime.now(UTC))
     app = run_app(tmp_path, monkeypatch)
     assert "This export has no event tables yet." in [i.value for i in app.info]
+
+
+def test_btc_tab_shows_the_state_the_situation_and_leverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = make_mart_rows() | make_btc_rows()
+    write_mart_export(tmp_path, rows=rows, exported_at=datetime.now(UTC))
+    app = run_app(tmp_path, monkeypatch)
+    assert [t.label for t in app.tabs][-1] == "BTC"
+    assert any(m.label == "BTC" and m.value == "90,039" for m in app.metric)
+    frames = [d.value for d in app.dataframe]
+    situation = next(f for f in frames if "vs_always_long" in f.columns)
+    assert len(situation) == 38  # every daily feature
+    survival = next(f for f in frames if "long_perp" in f.columns)
+    assert survival["leverage"].tolist() == [2, 3, 5, 10, 20]
+    assert "No BTC rule is registered yet" in all_text(app)
+
+
+def test_btc_tab_of_an_export_before_the_track(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_mart_export(tmp_path, exported_at=datetime.now(UTC))
+    app = run_app(tmp_path, monkeypatch)
+    assert "This export has no BTC tables yet." in [i.value for i in app.info]

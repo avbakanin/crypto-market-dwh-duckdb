@@ -4,7 +4,7 @@ no network needed."""
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -12,6 +12,7 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from dashboard import data as dashboard_data
 from ingestion.batches import write_manifest
 from ingestion.extract_klines import DAY_MS, HOUR_MS, INTERVAL_MS, Kline
 
@@ -554,6 +555,60 @@ MART_SCHEMAS: dict[str, pa.Schema] = {
         ]  # fmt: skip
     ),
 }
+
+
+_BTC_TYPES = {
+    "decision_date": pa.date32(),
+    "decision_time": _TS,
+    "price_source": pa.string(),
+    "era": pa.string(),
+    "weekday": pa.int64(),
+    "month_of_year": pa.int64(),
+    "days_since_halving": pa.int64(),
+    "hour_of_day": pa.int64(),
+}
+for _table, _columns in dashboard_data.BTC_COLUMNS.items():
+    MART_SCHEMAS[_table] = pa.schema(
+        [(c, _BTC_TYPES.get(c, pa.float64())) for c in sorted(_columns)]
+    )
+
+
+def make_btc_rows(count: int = 40, labelled: int = 38) -> dict[str, list[dict[str, Any]]]:
+    """The BTC tab's tables: `count` decisions, every feature = the row number i (0 ..
+    count-1, the newest last), outcomes of the first `labelled`: net long (i - 20) / 1000,
+    net short its negative minus 28 bps, MAE -10 % long and -20 % short, at every horizon."""
+    rows: dict[str, list[dict[str, Any]]] = {}
+    for table, cadence, features in (
+        (dashboard_data.BTC_DAILY, "1d", dashboard_data.BTC_DAILY_FEATURES),
+        (dashboard_data.BTC_3H, "3h", dashboard_data.BTC_3H_FEATURES),
+    ):
+        records = []
+        for i in range(count):
+            row: dict[str, Any] = {f: float(i) for f in features}
+            row |= {
+                "decision_date": date(2026, 10, 1) + timedelta(days=i),
+                "decision_time": datetime(2026, 11, 1, tzinfo=UTC) + timedelta(hours=3 * i),
+                "close_price": 90_000.0 + i,
+                "close_to_sma200": 0.1,
+                "drawdown_365d": -0.2,
+                "price_source": "perp",
+                "era": "perp",
+                "weekday": i % 7 + 1,
+                "month_of_year": 10,
+                "days_since_halving": 900 + i,
+                "hour_of_day": 3 * i % 24,
+            }
+            if i < labelled:
+                for h in dashboard_data.BTC_HORIZONS[cadence]:
+                    row |= {
+                        f"net_long_{h}": (i - 20) / 1000,
+                        f"net_short_{h}": -(i - 20) / 1000 - 0.0028,
+                        f"mae_long_{h}": -0.1,
+                        f"mae_short_{h}": -0.2,
+                    }
+            records.append(row)
+        rows[table] = records
+    return rows
 
 
 def utc(text: str) -> datetime:

@@ -97,6 +97,108 @@ REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
         }
     ),
 }
+# The BTC track's tab (docs/btc_track.md): the features it reads per cadence, with a short
+# label, and the outcome suffixes of each horizon. Fixed names: they go into SQL as they are.
+BTC_DAILY = "mart_btc_daily"
+BTC_3H = "mart_btc_3h"
+BTC_TABLES = (BTC_DAILY, BTC_3H)
+BTC_DAILY_FEATURES: dict[str, str] = {
+    "ret_1d": "return 1 d",
+    "ret_7d": "return 7 d",
+    "ret_30d": "return 30 d",
+    "ret_90d": "return 90 d",
+    "ret_365d": "return 365 d",
+    "close_to_sma50": "close vs SMA 50",
+    "close_to_sma200": "close vs SMA 200",
+    "sma50_to_sma200": "SMA 50 vs SMA 200",
+    "rv_7d": "realized vol 7 d (daily)",
+    "rv_30d": "realized vol 30 d (daily)",
+    "rv_7d_to_90d": "vol 7 d / 90 d",
+    "drawdown_365d": "drawdown from 365 d high",
+    "rise_from_low_365d": "rise from 365 d low",
+    "range_pos_30d": "position in 30 d range",
+    "days_since_halving": "days since halving",
+    "funding_1d": "funding 1 d",
+    "funding_7d": "funding 7 d",
+    "funding_z_30d": "funding z 30 d",
+    "oi_chg_1d": "open interest 1 d",
+    "oi_chg_7d": "open interest 7 d",
+    "global_ls": "accounts long/short",
+    "global_ls_chg_7d": "accounts long/short 7 d",
+    "top_position_ls": "top traders long/short",
+    "taker_buy_share_1d": "taker buy share 1 d",
+    "taker_buy_share_7d": "taker buy share 7 d",
+    "turnover_z_30d": "turnover z 30 d",
+    "breadth_above_sma20": "alts above SMA 20",
+    "breadth_ret_7d_median": "alts median return 7 d",
+    "premium_1d": "perp premium 1 d",
+    "premium_7d": "perp premium 7 d",
+    "spot_share_7d": "spot share of volume 7 d",
+    "dvol_btc": "DVOL",
+    "dvol_btc_chg_7d": "DVOL 7 d",
+    "stablecoins_chg_30d": "stablecoins 30 d",
+    "vix": "VIX",
+    "vix_chg_7d": "VIX 7 d",
+    "spx_ret_30d": "S&P 500 30 d",
+    "dgs10_chg_30d": "10y yield 30 d",
+}
+BTC_3H_FEATURES: dict[str, str] = {
+    "ret_1h": "return 1 h",
+    "ret_3h": "return 3 h",
+    "ret_6h": "return 6 h",
+    "ret_12h": "return 12 h",
+    "ret_24h": "return 24 h",
+    "ret_72h": "return 72 h",
+    "rv_24h": "realized vol 24 h",
+    "rv_24h_to_30d": "vol 24 h / 30 d",
+    "close_to_sma24h": "close vs SMA 24 h",
+    "close_to_sma168h": "close vs SMA 7 d",
+    "range_pos_24h": "position in 24 h range",
+    "premium_1h": "perp premium 1 h",
+    "premium_24h": "perp premium 24 h",
+    "taker_buy_share_3h": "taker buy share 3 h",
+    "taker_buy_share_24h": "taker buy share 24 h",
+    "volume_ratio_3h": "volume 3 h vs 30 d",
+    "oi_chg_3h": "open interest 3 h",
+    "oi_chg_24h": "open interest 24 h",
+    "funding_last": "last funding rate",
+}
+BTC_HORIZONS: dict[str, tuple[str, ...]] = {
+    "1d": ("1d", "3d", "7d", "14d"),
+    "3h": ("4h", "12h", "24h"),
+}
+BTC_LEVERAGES = (2, 3, 5, 10, 20)
+BTC_MAINTENANCE = 0.01  # as the labels: isolated margin, 1 % maintenance
+
+
+def btc_outcome_columns(cadence: str) -> frozenset[str]:
+    return frozenset(
+        f"{kind}_{side}_{h}"
+        for h in BTC_HORIZONS[cadence]
+        for kind in ("net", "mae")
+        for side in ("long", "short")
+    )
+
+
+BTC_COLUMNS: dict[str, frozenset[str]] = {
+    BTC_DAILY: frozenset(BTC_DAILY_FEATURES)
+    | btc_outcome_columns("1d")
+    | {
+        "decision_date",
+        "close_price",
+        "close_to_sma200",
+        "drawdown_365d",
+        "price_source",
+        "weekday",
+        "month_of_year",
+        "days_since_halving",
+        "era",
+    },
+    BTC_3H: frozenset(BTC_3H_FEATURES)
+    | btc_outcome_columns("3h")
+    | {"decision_time", "close_price", "hour_of_day", "era"},
+}
+
 # Exports made before a table existed lack it; the page shows what it can without it.
 OPTIONAL_COLUMNS: dict[str, frozenset[str]] = {
     "dq_data_coverage": frozenset(
@@ -287,6 +389,8 @@ OPTIONAL_COLUMNS: dict[str, frozenset[str]] = {
             "base_survive_long_10x",
         }
     ),
+    # The BTC track's tab, exported since 2026-12-05.
+    **BTC_COLUMNS,
 }
 FUNNEL = "mart_hypothesis_funnel"
 CANDIDATE_STATUS = "mart_candidate_status"
@@ -1089,4 +1193,172 @@ def event_path(
         GROUP BY ALL ORDER BY group_value, p.offset_hours
         """,
         [event_type, symbol],
+    )
+
+
+# --- BTC track (docs/btc_track.md) ----------------------------------------------------------
+
+
+def has_btc(snapshot: Snapshot) -> bool:
+    return all(table in snapshot.tables for table in BTC_TABLES)
+
+
+def btc_source(cadence: str) -> tuple[str, str, dict[str, str]]:
+    """Table, time key and features of a cadence; KeyError for an unknown one."""
+    return {
+        "1d": (BTC_DAILY, "decision_date", BTC_DAILY_FEATURES),
+        "3h": (BTC_3H, "decision_time", BTC_3H_FEATURES),
+    }[cadence]
+
+
+def btc_horizon(cadence: str, horizon: str) -> str:
+    if horizon not in BTC_HORIZONS[cadence]:  # never into SQL unchecked
+        raise ValueError(f"Unknown horizon {horizon!r} for cadence {cadence!r}")
+    return horizon
+
+
+def btc_latest(con: duckdb.DuckDBPyConnection, cadence: str) -> dict[str, Any] | None:
+    """The newest decision row of a cadence, missing values as None."""
+    table, key, _ = btc_source(cadence)
+    rows = frame(con, f"SELECT * FROM {table} ORDER BY {key} DESC LIMIT 1")
+    if rows.empty:
+        return None
+    return {k: None if pd.isna(v) else v for k, v in rows.iloc[0].to_dict().items()}
+
+
+def max_leverage(mae: float | None) -> float | None:
+    """The highest isolated leverage an excursion of `mae` (<= 0) did not liquidate."""
+    if mae is None or pd.isna(mae):
+        return None
+    return 1 / (BTC_MAINTENANCE - mae)
+
+
+def btc_baseline(con: duckdb.DuckDBPyConnection, cadence: str, horizon: str) -> dict[str, Any]:
+    """Every labelled decision of a cadence: the outcome of always going long or short."""
+    table, _, _ = btc_source(cadence)
+    h = btc_horizon(cadence, horizon)
+    row = frame(
+        con,
+        f"""
+        SELECT count(net_long_{h}) AS n, avg(net_long_{h}) AS mean_long,
+               avg((net_long_{h} > 0)::int) AS hit_long, avg(net_short_{h}) AS mean_short,
+               quantile_cont(mae_long_{h}, 0.1) AS mae_long_p10,
+               quantile_cont(mae_short_{h}, 0.1) AS mae_short_p10
+        FROM {table} WHERE net_long_{h} IS NOT NULL
+        """,
+    ).iloc[0]
+    return row.to_dict()
+
+
+def btc_situation(con: duckdb.DuckDBPyConnection, cadence: str, horizon: str) -> pd.DataFrame:
+    """Per feature: its value now, its percentile in the whole history, and what followed
+    the decisions in the same quintile of it (n, mean net return long and short, the share
+    of winning longs, the 10th percentile of MAE), and the mean long of every decision that
+    has the feature (the perpetual's features start in 2020: their own baseline).
+    Descriptive: the quintiles are of the whole history, and the outcomes of neighbouring
+    decisions overlap."""
+    table, key, features = btc_source(cadence)
+    h = btc_horizon(cadence, horizon)
+    rows = []
+    for feature, label in features.items():
+        found = frame(
+            con,
+            f"""
+            WITH hist AS (
+                SELECT {feature}::double AS v, net_long_{h} AS nl, net_short_{h} AS ns,
+                       mae_long_{h} AS ml, mae_short_{h} AS ms
+                FROM {table} WHERE {feature} IS NOT NULL
+            ),
+            edges AS (SELECT quantile_cont(v, [0.2, 0.4, 0.6, 0.8]) AS q FROM hist),
+            tagged AS (
+                SELECT hist.*, (v > q[1])::int + (v > q[2])::int + (v > q[3])::int
+                       + (v > q[4])::int AS bucket
+                FROM hist, edges
+            ),
+            now AS (
+                SELECT {feature}::double AS v FROM {table} ORDER BY {key} DESC LIMIT 1
+            ),
+            cur AS (
+                SELECT now.v, (now.v > q[1])::int + (now.v > q[2])::int + (now.v > q[3])::int
+                       + (now.v > q[4])::int AS bucket,
+                       (SELECT avg((hist.v <= now.v)::int) FROM hist) AS percentile
+                FROM now, edges WHERE now.v IS NOT NULL
+            )
+            SELECT cur.v AS now, cur.percentile, cur.bucket + 1 AS quintile,
+                   min(t.v) AS bucket_low, max(t.v) AS bucket_high, count(t.nl) AS n,
+                   avg(t.nl) AS mean_long, avg((t.nl > 0)::int) AS hit_long,
+                   avg(t.ns) AS mean_short, quantile_cont(t.ml, 0.1) AS mae_long_p10,
+                   quantile_cont(t.ms, 0.1) AS mae_short_p10,
+                   (SELECT avg(nl) FROM hist) AS feature_mean_long
+            FROM cur LEFT JOIN tagged AS t ON t.bucket = cur.bucket AND t.nl IS NOT NULL
+            GROUP BY cur.v, cur.percentile, cur.bucket
+            """,
+        )
+        if not found.empty:
+            rows.append({"feature": feature, "label": label} | found.iloc[0].to_dict())
+    result = pd.DataFrame(rows)
+    if not result.empty:
+        result["lev_long_p10"] = result["mae_long_p10"].map(max_leverage)
+        result["lev_short_p10"] = result["mae_short_p10"].map(max_leverage)
+    return result
+
+
+def btc_survival(con: duckdb.DuckDBPyConnection, cadence: str, horizon: str) -> pd.DataFrame:
+    """Per leverage: the share of decisions whose MAE did not liquidate a long / a short
+    (isolated margin, 1 % maintenance), over all history and the perpetual era alone."""
+    table, _, _ = btc_source(cadence)
+    h = btc_horizon(cadence, horizon)
+    parts = [
+        f"""
+        SELECT {x} AS leverage,
+               avg((mae_long_{h} > {BTC_MAINTENANCE - 1 / x})::int) AS long_all,
+               avg((mae_short_{h} > {BTC_MAINTENANCE - 1 / x})::int) AS short_all,
+               avg((mae_long_{h} > {BTC_MAINTENANCE - 1 / x})::int)
+                   FILTER (WHERE era = 'perp') AS long_perp,
+               avg((mae_short_{h} > {BTC_MAINTENANCE - 1 / x})::int)
+                   FILTER (WHERE era = 'perp') AS short_perp
+        FROM {table} WHERE mae_long_{h} IS NOT NULL
+        """
+        for x in BTC_LEVERAGES
+    ]
+    return frame(con, " UNION ALL ".join(parts) + " ORDER BY leverage")
+
+
+# Seasonality views: the table, the grouping expression and the outcome column, fixed.
+BTC_SEASONS: dict[str, tuple[str, str, str]] = {
+    "hour (UTC) of the decision, next 4 h": (BTC_3H, "hour_of_day", "net_long_4h"),
+    "weekday of the decision, next day": (BTC_DAILY, "weekday", "net_long_1d"),
+    "month, next day": (BTC_DAILY, "month_of_year", "net_long_1d"),
+    "year of the halving cycle, next day": (
+        BTC_DAILY,
+        "least(days_since_halving // 365, 3) + 1",
+        "net_long_1d",
+    ),
+}
+
+
+def btc_seasonality(con: duckdb.DuckDBPyConnection, view: str) -> pd.DataFrame:
+    """Mean net long outcome per group with its standard error (outcomes taken as
+    independent: true for the daily views, about so for 4 h every 3 h)."""
+    table, group, outcome = BTC_SEASONS[view]
+    return frame(
+        con,
+        f"""
+        SELECT {group} AS grp, count({outcome}) AS n, avg({outcome}) AS mean_long,
+               stddev_samp({outcome}) / sqrt(count({outcome})) AS std_error,
+               avg(({outcome} > 0)::int) AS hit_long
+        FROM {table} WHERE {outcome} IS NOT NULL GROUP BY grp ORDER BY grp
+        """,
+    )
+
+
+def btc_price_history(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """Daily closes (the feature day's), the SMA 200 and the source of the price."""
+    return frame(
+        con,
+        f"""
+        SELECT decision_date - 1 AS trade_date, close_price,
+               close_price / (1 + close_to_sma200) AS sma200, drawdown_365d, price_source
+        FROM {BTC_DAILY} ORDER BY decision_date
+        """,
     )

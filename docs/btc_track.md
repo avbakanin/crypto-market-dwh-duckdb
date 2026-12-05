@@ -86,14 +86,18 @@ following frame, `lead`, an unclosed day fail) and labels against hand-computed 
 MAE <= 0 <= MFE, the exit window, the cost, no funding outside the perpetual, and every
 price feature from 2016.
 
-## Analytics tab (B3)
+## Analytics tab, morning block, MCP (B3)
 
-"BTC": the state now (price, returns, realized vol, drawdown from the high, SMA 50/200,
-halving-cycle day, funding, OI, premium, long/short, liquidations, DVOL, macro, the next
-events), "history in this situation" (forward return, hit rate, MAE / MFE and the leverage
-that survived, per horizon, conditioned on the current quantile of each feature, with the
-sample size), seasonality (hour, weekday, month, cycle), event reactions, and the track's
-rules, candidates and forward log. Everything there is labelled CONTEXT unless a rule is.
+Marts `mart_btc_daily` and `mart_btc_3h` (features, the feature period's close, outcomes
+long and short with MAE per horizon), exported for the dashboard. The tab "BTC"
+(`dashboard/app.py`, queries in `dashboard/data.py`): the state now, a 10-year price chart
+with the SMA 200, "history in this situation" (per feature: its value now, percentile,
+quintile, and what followed the decisions in that quintile - mean long and short, share of
+winning longs, the leverage 90 % survived - against always long over the decisions that
+have the feature: the perpetual's features start in 2020), survival at 2-20x, seasonality
+(hour, weekday, month, year of the halving cycle). The morning message gets a `₿ BTC`
+block (`signals/btc.py`, the same queries on the warehouse; three fixed features: close vs
+SMA 200, drawdown, 30-day volatility; 14 days). MCP tool `btc`. All CONTEXT.
 
 ## Hypotheses (B4-B5)
 
@@ -110,6 +114,6 @@ message only when a BTC candidate fires.
 | --- | --- | --- |
 | B1 | 10-year hourly history, splice, DQ | done 2026-12-05 |
 | B2 | BTC features (daily, 3-hourly) and labels, leakage tests | done 2026-12-05 |
-| B3 | BTC tab, morning block, MCP `btc` | |
+| B3 | BTC tab, morning block, MCP `btc` | done 2026-12-05 |
 | B4 | grammar `btc_v1` pre-registration and run, gates 1-5 | |
 | B5 | candidates, forward clock, intraday alerts | |

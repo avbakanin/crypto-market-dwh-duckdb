@@ -18,7 +18,14 @@ from dashboard import data
 from dashboard.data import PumpFilter, Snapshot, SnapshotError
 from ingestion import export_marts
 from ingestion.warehouse import connect
-from tests.factories import EXPORT_ID, EXPORTED_AT, make_mart_rows, utc, write_mart_export
+from tests.factories import (
+    EXPORT_ID,
+    EXPORTED_AT,
+    make_btc_rows,
+    make_mart_rows,
+    utc,
+    write_mart_export,
+)
 
 
 def edit_manifest(export_dir: Path, change: Any) -> None:
@@ -499,3 +506,69 @@ def test_warn_history_per_full_build_for_checks_with_findings(
         "dq_klines_missing_hours",
         "dq_volume_anomaly",
     }
+
+
+# --- BTC tab ----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def btc_con(tmp_path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
+    rows = make_mart_rows() | make_btc_rows()
+    write_mart_export(tmp_path, rows=rows)
+    snap = data.latest_snapshot(tmp_path)
+    assert snap is not None and data.has_btc(snap)
+    connection = data.open_snapshot(snap)
+    yield connection
+    connection.close()
+
+
+def test_btc_situation_takes_the_quintile_of_the_newest_value(
+    btc_con: duckdb.DuckDBPyConnection,
+) -> None:
+    # Values 0 .. 39, the newest 39: the top quintile is above the 0.8 quantile 31.2, rows
+    # 32 .. 39, of which 32 .. 37 have outcomes.
+    found = data.btc_situation(btc_con, "1d", "14d").set_index("feature")
+    assert list(found.index) == list(data.BTC_DAILY_FEATURES)
+    row = found.loc["ret_30d"]
+    assert row["now"] == 39 and row["percentile"] == 1 and row["quintile"] == 5
+    assert (row["bucket_low"], row["bucket_high"], row["n"]) == (32, 37, 6)  # those counted
+    assert row["mean_long"] == pytest.approx(0.0145)
+    assert row["hit_long"] == 1
+    assert row["mean_short"] == pytest.approx(-0.0145 - 0.0028)
+    assert row["feature_mean_long"] == pytest.approx(-0.0015)
+    assert row["lev_long_p10"] == pytest.approx(1 / 0.11)
+    assert row["lev_short_p10"] == pytest.approx(1 / 0.21)
+
+
+def test_btc_baseline_is_every_labelled_decision(btc_con: duckdb.DuckDBPyConnection) -> None:
+    base = data.btc_baseline(btc_con, "3h", "24h")
+    assert base["n"] == 38
+    assert base["mean_long"] == pytest.approx(-0.0015)
+    assert base["hit_long"] == pytest.approx(17 / 38)
+
+
+def test_btc_survival_follows_the_mae(btc_con: duckdb.DuckDBPyConnection) -> None:
+    # MAE -10 % survives 1 / (1 % + 10 %) = 9.1x; -20 %: 4.8x.
+    found = data.btc_survival(btc_con, "1d", "1d").set_index("leverage")
+    assert found["long_all"].tolist() == [1, 1, 1, 0, 0]
+    assert found["short_all"].tolist() == [1, 1, 0, 0, 0]
+    assert found["long_perp"].tolist() == found["long_all"].tolist()
+
+
+def test_btc_unknown_horizon_or_view_never_reaches_sql(btc_con: duckdb.DuckDBPyConnection) -> None:
+    with pytest.raises(ValueError, match="Unknown horizon"):
+        data.btc_situation(btc_con, "1d", "4h")
+    with pytest.raises(KeyError):
+        data.btc_seasonality(btc_con, "net_long_1d; DROP TABLE x")
+
+
+def test_btc_seasonality_groups_and_price_history(btc_con: duckdb.DuckDBPyConnection) -> None:
+    weekdays = data.btc_seasonality(btc_con, "weekday of the decision, next day")
+    assert weekdays["grp"].tolist() == [1, 2, 3, 4, 5, 6, 7]
+    assert sum(weekdays["n"].tolist()) == 38
+    history = data.btc_price_history(btc_con)
+    assert len(history) == 40
+    assert history["sma200"].iloc[0] == pytest.approx(90_000 / 1.1)
+    latest = data.btc_latest(btc_con, "3h")
+    assert latest is not None and latest["close_price"] == 90_039
+    assert latest["net_long_4h"] is None  # not labelled yet

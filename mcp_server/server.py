@@ -1,4 +1,4 @@
-"""The MCP server: seven read-only tools over mcp_server.data (docs/mcp.md).
+"""The MCP server: eight read-only tools over mcp_server.data (docs/mcp.md).
 
 Local stdio only (Claude Desktop starts it: python -m mcp_server). A StoreError becomes
 a tool error with its message; nothing here writes a file or opens the warehouse.
@@ -23,7 +23,8 @@ screener is CONTEXT. Say so when you relay them. Data comes from the newest mart
 (every 3 hours; `export.stale` = older than 4 hours) and the morning journals. A missing
 key in a record means null. Returns and funding are fractions (0.05 = 5 %).
 Start with `today`; `dq` for freshness; `symbol` for one coin; `rule` for one candidate;
-`events` for the macro calendar (FOMC, CPI, NFP, option expiries) and what followed it.
+`events` for the macro calendar (FOMC, CPI, NFP, option expiries) and what followed it;
+`btc` for BTC alone: its state, ten years of what followed similar situations, leverage.
 """
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=False)
@@ -89,5 +90,14 @@ def build_server(store: Store | None = None) -> MCPServer:
         FOMC decision, the expiry's size - and the `last` past events (max 50) with their
         outcome and reaction. Context, not a signal."""
         return answer(data.events, store, event_type, last)
+
+    @server.tool(annotations=READ_ONLY)
+    def btc(cadence: str = "1d", horizon: str | None = None) -> dict[str, Any]:
+        """BTCUSDT alone (the BTC track): the newest daily and intraday features, and for a
+        cadence ('1d': decisions at 00:07 UTC, horizons 1d/3d/7d/14d; '3h': every third
+        hour, 4h/12h/24h; default the longest) what followed since 2015 - always long or
+        short, the decisions in the quintile each feature is in now (mean, hit, the
+        leverage 90 % survived), survival at 2-20x. Context, not a signal."""
+        return answer(data.btc, store, cadence, horizon)
 
     return server

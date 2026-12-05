@@ -811,6 +811,166 @@ def path_chart(path: pd.DataFrame) -> None:
     st.altair_chart((rules + lines).properties(height=280), width="stretch")
 
 
+BTC_CADENCES = {"1d": "Daily (decision 00:07 UTC)", "3h": "Intraday (every 3 hours)"}
+BTC_HORIZON_LABELS = {
+    "1d": "1 day", "3d": "3 days", "7d": "7 days", "14d": "14 days",
+    "4h": "4 hours", "12h": "12 hours", "24h": "24 hours",
+}  # fmt: skip
+
+
+def btc_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
+    st.caption(
+        "BTCUSDT perpetual alone, ten years of hourly history (Bitstamp 2015, Binance spot "
+        "2017, the perpetual from 2020, spliced: docs/btc_track.md). Outcomes are net of "
+        "14 bps and of funding (from 2020), entry at the open of the hour after the decision. "
+        "Context, not a signal: the quintiles are of the whole history, neighbouring "
+        "outcomes overlap, and with ~40 features some quintile always looks good by chance."
+    )
+    if not data.has_btc(snapshot):
+        st.info("This export has no BTC tables yet.")
+        return
+    day = data.btc_latest(con, "1d")
+    hour = data.btc_latest(con, "3h")
+    if day is None or hour is None:
+        st.info("No BTC decision yet.")
+        return
+    cols = st.columns(8)
+    cols[0].metric(
+        "BTC",
+        f"{hour['close_price']:,.0f}",
+        help=f"Close of {utc_text(hour['decision_time'] - pd.Timedelta(hours=1))}",
+    )
+    for col, label, value in (
+        (cols[1], "24 h", hour["ret_24h"]),
+        (cols[2], "7 d", day["ret_7d"]),
+        (cols[3], "30 d", day["ret_30d"]),
+        (cols[4], "from 365 d high", day["drawdown_365d"]),
+        (cols[5], "funding 7 d", day["funding_7d"]),
+    ):
+        col.metric(label, MISSING if value is None else f"{value:+.2%}")
+    rv = day["rv_30d"]
+    cols[6].metric("vol 30 d, a year", MISSING if rv is None else f"{rv * 365**0.5:.0%}")
+    cols[7].metric("DVOL", MISSING if day["dvol_btc"] is None else f"{day['dvol_btc']:.0f}")
+
+    btc_price_chart(data.btc_price_history(con))
+
+    left, right = st.columns(2)
+    cadence = left.radio(
+        "Decision", list(BTC_CADENCES), format_func=lambda c: BTC_CADENCES[c], horizontal=True
+    )
+    horizon = right.selectbox(
+        "Hold", data.BTC_HORIZONS[cadence], index=len(data.BTC_HORIZONS[cadence]) - 1,
+        format_func=lambda h: BTC_HORIZON_LABELS[h],
+    )  # fmt: skip
+    base = data.btc_baseline(con, cadence, horizon)
+    st.subheader("History in this situation")
+    st.markdown(
+        f"Every decision since 2015 ({base['n']:,.0f}): always long **{base['mean_long']:+.2%}** "
+        f"(wins {base['hit_long']:.0%}), always short **{base['mean_short']:+.2%}**; "
+        f"the worst 10 % of longs went {base['mae_long_p10']:.1%} against, of shorts "
+        f"{base['mae_short_p10']:.1%}. Below, per feature, the decisions in the quintile it "
+        "is in now."
+    )
+    situation = data.btc_situation(con, cadence, horizon)
+    if not situation.empty:
+        situation["vs_always_long"] = situation["mean_long"] - situation["feature_mean_long"]
+        situation = situation.sort_values("vs_always_long", key=lambda c: c.abs(), ascending=False)
+        percent = st.column_config.NumberColumn(format="percent")
+        lev = st.column_config.NumberColumn(format="%.1f×")
+        shown = [
+            "label", "now", "percentile", "quintile", "n", "mean_long", "vs_always_long",
+            "hit_long", "mean_short", "lev_long_p10", "lev_short_p10",
+        ]  # fmt: skip
+        show_table(
+            situation[shown],
+            hide_index=True,
+            column_config={
+                "label": "feature",
+                "now": number("now", "%.4g"),
+                "percentile": percent, "mean_long": percent, "vs_always_long": percent,
+                "hit_long": percent, "mean_short": percent,
+                "lev_long_p10": lev, "lev_short_p10": lev,
+            },
+        )  # fmt: skip
+        st.caption(
+            "lev_*_p10: the highest isolated leverage that 90 % of those positions survived "
+            "(1 % maintenance). vs_always_long: mean long minus the always-long mean over the "
+            "decisions that have the feature (the perpetual's features start in 2020)."
+        )
+
+    st.subheader("Leverage that survived")
+    survival = data.btc_survival(con, cadence, horizon)
+    show_table(
+        survival,
+        hide_index=True,
+        column_config={"leverage": number("leverage", "%d×")}
+        | {c: st.column_config.NumberColumn(format="percent") for c in survival.columns[1:]},
+    )
+
+    st.subheader("Seasonality")
+    view = st.selectbox("Group by", list(data.BTC_SEASONS))
+    season = data.btc_seasonality(con, view)
+    btc_season_chart(season)
+
+    st.subheader("Rules")
+    st.info(
+        "No BTC rule is registered yet: the pre-registered grammar btc_v1 and its gates are "
+        "stage B4 (docs/btc_track.md)."
+    )
+
+
+def btc_price_chart(history: pd.DataFrame) -> None:
+    """Daily close on a log scale with the SMA 200."""
+    long = history.melt(
+        id_vars=["trade_date"], value_vars=["close_price", "sma200"], var_name="series"
+    ).dropna()
+    long["series"] = long["series"].replace({"close_price": "close", "sma200": "SMA 200"})
+    chart = (
+        alt.Chart(long)
+        .mark_line(strokeWidth=1.5)
+        .encode(
+            x=alt.X("trade_date:T", title=None),
+            y=alt.Y("value:Q", title="USD (log)", scale=alt.Scale(type="log")),
+            color=alt.Color(
+                "series:N",
+                title=None,
+                scale=alt.Scale(range=[EVENT_COLOR, CONTROL_COLOR]),
+                legend=alt.Legend(orient="top"),
+            ),
+            tooltip=["trade_date:T", "series:N", alt.Tooltip("value:Q", format=",.0f")],
+        )
+        .properties(height=280)
+    )
+    st.altair_chart(chart, use_container_width=True)
+
+
+def btc_season_chart(season: pd.DataFrame) -> None:
+    """Mean net long outcome per group with +-2 standard errors."""
+    season = season.assign(
+        mean=season["mean_long"] * 100,
+        low=(season["mean_long"] - 2 * season["std_error"]) * 100,
+        high=(season["mean_long"] + 2 * season["std_error"]) * 100,
+        grp=season["grp"].astype(str),
+    )
+    x = alt.X("grp:N", title=None, sort=None)
+    bars = (
+        alt.Chart(season)
+        .mark_bar(color=EVENT_COLOR)
+        .encode(
+            x=x,
+            y=alt.Y("mean:Q", title="Mean net long, %"),
+            tooltip=[
+                "grp:N",
+                "n:Q",
+                alt.Tooltip("mean:Q", format=".3f"),
+                alt.Tooltip("hit_long:Q", format=".1%"),
+            ],
+        )
+    )
+    errors = alt.Chart(season).mark_rule(color=CONTROL_COLOR).encode(x=x, y="low:Q", y2="high:Q")
+    st.altair_chart((bars + errors).properties(height=240), use_container_width=True)
+
+
 def main() -> None:
     st.set_page_config(page_title="Crypto market signals", page_icon="📈", layout="wide")
     try:
@@ -831,7 +991,7 @@ def main() -> None:
         st.stop()
     try:
         header(con, snapshot)
-        pumps, profile, quality, signals, engine, watch, calendar = st.tabs(
+        pumps, profile, quality, signals, engine, watch, calendar, btc = st.tabs(
             [
                 "Pumps",
                 "Profile ±24 h",
@@ -840,6 +1000,7 @@ def main() -> None:
                 "Candidates",
                 "Monitor",
                 "Events",
+                "BTC",
             ]
         )
         with pumps:
@@ -856,6 +1017,8 @@ def main() -> None:
             monitor_tab(con, snapshot)
         with calendar:
             events_tab(con, snapshot)
+        with btc:
+            btc_tab(con, snapshot)
     finally:
         con.close()
 

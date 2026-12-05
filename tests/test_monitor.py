@@ -24,8 +24,9 @@ TODAY = NOW.date()
 
 @pytest.fixture(autouse=True)
 def no_event_calendar(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The morning runs here have no calendar marts: the events block is not under test."""
+    """The morning runs here have no calendar or BTC marts: those blocks are not under test."""
     monkeypatch.setattr("signals.events.daily_section", lambda w, now, c: None)
+    monkeypatch.setattr("signals.btc.daily_section", lambda w, now: None)
 
 
 def test_compare_counts_days_outside_the_reference_tails() -> None:
