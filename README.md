@@ -27,7 +27,8 @@ it: [docs/user_guide_ru.md](docs/user_guide_ru.md).
 ## What arrives each morning
 
 Around 00:15 UTC, before the 01:00 UTC entry the results are scored from (abridged, the
-real message of 2026-12-04):
+real messages of 2026-12-04 and 2026-12-05; the 📅 EVENTS block as it will arrive on
+2026-12-09):
 
 ```text
 📝 PAPER TEST - signals of 2026-12-04 (entry 2026-12-04 01:00 UTC (02:00 UTC+1))
@@ -36,14 +37,23 @@ fwd_lgbm_hedged_risk_h14: LONG FIGHTUSDT + SHORT BTCUSDT x2.83 of its notional, 
 log 2026-12-04.json sha256 …
 Not a confirmed signal: paper until >= 183 days, >= 100 closed trades and a 95 % interval above 0.
 
-🧪 CANDIDATE - tested rules in a paper record, not signals; entry 2026-12-04 01:00 UTC (02:00 UTC+1)
-funding_7d > q80 and btc_ret_7d < q20 -> LONG 7d · CANDIDATE
-  P(edge>0) >0.99, hit ~61%, expected net +5.1% · history 2,883 cases: median +4.2%, mean +9.2%
-  stop beyond MAE p10 -27% (survives <= 3x) · target MFE median +16% · forward 0 trade days closed
-  17 members: a market bet; the most traded - JCTUSDT (#13, depth ±1 % $31k, <= $6k at 10 bps), …
+🧪 CANDIDATE - tested rules in a paper record, not signals; entry 2026-12-05 01:00 UTC (02:00 UTC+1)
+5 rules = one bet on a market rebound: LONG, 34 coins; the most traded - EVAAUSDT (#7, depth ±1 % $88k, <= $18k at 10 bps), …
+  exit 2026-12-12 (7d), 2026-12-19 (14d) at 01:00 UTC
+  size: <= $100k in all at equal weights over 34 coins, each <= 10 bps (thinnest OUSDT $3k)
+• funding_7d > q80 and btc_ret_7d < q20 · 7d · CANDIDATE: P >0.99, hit ~61%, expected +5.1%; history 2,883 cases, mean +9.2%; stop MAE p10 -27% (<= 3x), target MFE +16%; 18 coins; forward 0 t.d.
+• …
 
-📊 MONITOR: forward h14 0 closed, risk_h14 0 closed · candidates 0 closed days · drift n/a (4/20 days)
-  · outcomes on time · labels to 2026-12-01 · missed 1 fwd / 0 cand · no alerts
+📊 MONITOR: forward h14 0 closed, risk_h14 0 closed · candidates 0 closed days · drift n/a (5/20 days)
+  · outcomes on time · labels to 2026-12-02 · missed 1 fwd / 0 cand · no alerts
+
+📅 EVENTS - context, not a signal
+Today 19:00 UTC (20:00 UTC+1): FOMC rate decision
+  BTC 2020-2026, n=56: move 4h ×2.5 of usual (median |4h| 1.3% vs 0.5%), 24h ×1.6
+  24h: up 46%, median -0.1% [-1.8%; +0.9%]
+  10x survived 24h: long 98% / short 93% (usual 97% / 98%)
+  2y yield up (n=13): 24h median -3.4% [-5.3%; +0.9%], up 23%, move 4h ×3.1
+  …
 
 🔎 CONTEXT, not a signal - market of 2026-12-04 (data to 2026-12-03, 100 members)
 Market: BTC below its 50-day SMA (-26%), BTC 7d -13%, members above SMA20 21%
@@ -56,6 +66,7 @@ Funding cold (shorts pay):
 | 📝 PAPER TEST | two frozen LightGBM versions (14-day hold, BTC hedge), registered 2026-11-28 and tested only on data that did not exist yet |
 | 🧪 CANDIDATE | simple rules from the hypothesis engine that passed five gates on 2020–2025 history, now followed forward; rules that bet on the same coins arrive as one bet with one size |
 | 📊 MONITOR | realized against promised, drift of the market against the history, late outcomes, missed days; 🚨 / ✅ go out separately when an alert appears or clears |
+| 📅 EVENTS | only on days with a FOMC decision, CPI, payrolls or Deribit expiry today or tomorrow: how much bigger the move usually is, direction with its interval, survival of a 10x position, paper positions held through it |
 | 🔎 CONTEXT | untested screens (funding extremes, open interest spikes, squeeze setups, top traders vs the crowd) |
 | ❌ / ⚠️ | a failed task with its log tail; DQ warnings that grew; a dbt build over 15 minutes |
 
@@ -104,12 +115,12 @@ flowchart LR
     ws["liquidations<br/>websocket service"]
     subgraph dag["Airflow DAG, every 3 h at :07 UTC"]
         direction TB
-        ext["extract x7<br/>from high-water marks"] --> lz[("landing zone<br/>immutable batches")]
+        ext["extract x8<br/>from high-water marks"] --> lz[("landing zone<br/>immutable batches")]
         lz --> load["load_raw<br/>transaction per batch,<br/>reconcile"]
         load --> build["source freshness,<br/>dbt build + tests,<br/>DQ log check"]
         build --> exp["export_marts"]
         build --> sig["signals 00:07<br/>forward test"]
-        build --> scr["screener 00:07<br/>candidates, monitor,<br/>context"]
+        build --> scr["screener 00:07<br/>candidates, monitor,<br/>events, context"]
         sig --> eng["hypothesis_engine<br/>weekly"]
     end
     subgraph wh["DuckDB file"]
@@ -156,9 +167,14 @@ flowchart LR
 | data.binance.vision | every `*USDT` perpetual since 2019-09 (933 contracts, delisted included): 1d and 1h candles, funding, open interest and long/short metrics, premium index, order book depth (from 2023), spot 1d candles |
 | Binance APIs | the last 35 days of the same (the archive publishes a day late), contract list, liquidations (websocket service) |
 | Deribit, DefiLlama, FRED | BTC implied volatility (DVOL), stablecoin supply, rates and VIX: the market regime |
+| FRED API (ALFRED), federalreserve.gov | CPI and payrolls releases as first published, their schedule, the fed funds target and the 2-year yield; FOMC dates (a seed): the event calendar |
 | First study (23 coins) | spot candles, funding, open interest, long/short from the APIs, kept for the pumps marts |
 
 ## Screenshots
+
+The **Events** tab (no screenshot yet) shows the next 45 days, what usually followed each
+event type, the median price path from -24 to +72 hours and every past event with its
+outcome.
 
 **Signals (paper test):** results per version and every decision with its hedge, stop,
 planned exit and outcome.
@@ -246,12 +262,12 @@ about Binance, DuckDB, dbt, Airflow and Docker with its evidence.
 | Orchestration and alerts | Airflow 3.4.0 (LocalExecutor) in Docker Compose, Telegram bot, healthchecks.io |
 | Dashboard | Streamlit 1.67, DuckDB, Altair |
 | Questions in plain language | MCP 2.3 (stdio, read-only), Claude Desktop |
-| Quality of the code | pytest (684 tests + 78 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
+| Quality of the code | pytest (709 tests + 78 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
 
 ## Run it
 
-**Prerequisites.** Docker Desktop with about 6 GB of memory for WSL. No accounts and no paid
-APIs: the warehouse is a local file.
+**Prerequisites.** Docker Desktop with about 6 GB of memory for WSL. No paid APIs: the
+warehouse is a local file; the one account is a free FRED API key for the event calendar.
 
 1. Copy [.env.example](.env.example) to `.env` and fill it in (it says what each value is).
 2. From the repo root:
@@ -310,14 +326,14 @@ with Airflow's own interpreter.
 
 | Path | What |
 |---|---|
-| [ingestion/](ingestion/) | Binance archive and API clients, market-regime sources, liquidations collector, landing zone batches, loader, export |
-| [dbt/](dbt/) | staging, intermediate (universe, features, labels, structure, regime), marts, DQ, tests, macros |
+| [ingestion/](ingestion/) | Binance archive and API clients, market-regime sources, macro calendar (FRED API), liquidations collector, landing zone batches, loader, export |
+| [dbt/](dbt/) | staging, intermediate (universe, features, labels, structure, regime, macro events), marts (incl. the event calendar), DQ, tests, macros |
 | [dags/](dags/) | the pipeline DAG and the alerting package |
 | [research/](research/) | walk-forward protocol, placebo, guarded holdout, event study, hypothesis engine (grammar, gates), instruments, ledger |
 | [signals/](signals/) | forward test (registry, frozen models, chained log), candidates (gates 6–7), screener, monitor, Telegram messages |
-| [mcp_server/](mcp_server/) | read-only MCP server: today, candidates, rule, monitor, dq, symbol |
+| [mcp_server/](mcp_server/) | read-only MCP server: today, candidates, rule, monitor, dq, symbol, events |
 | [dashboard/](dashboard/) | Streamlit app and its data layer |
-| [config/](config/) | first-study symbols, universe exclusions, signal definitions, candidate promotions (the owner's confirmations) |
+| [config/](config/) | first-study symbols, universe exclusions, signal definitions, candidate promotions (the owner's confirmations), FOMC meetings |
 | [analysis/](analysis/) | the first study's findings; comparisons with the Snowflake baseline |
 | [tests/](tests/), [tests_airflow/](tests_airflow/) | Python tests; DAG and alert tests |
 | [docs/](docs/) | user guide, design of each stage, findings, data quality, source notes, port checks |
