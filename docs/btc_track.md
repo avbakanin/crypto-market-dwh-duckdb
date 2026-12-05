@@ -205,6 +205,106 @@ the owner's decision.
 - Per the pre-registration: no second pass, no new features or levels, without the owner's
   decision. The ledger has 34 976 hypotheses (31 616 + 3 360 `btc:`).
 
+## On-chain reconnaissance (B4b, discovery only)
+
+Decisions 2016-01-01 .. 2021-12-31 and labels exiting before 2022-01-01; nothing of
+validation or holdout was read. Always long: +1.8 % (7 d) / +3.9 % (14 d) a trade over
+2 178 decisions (the drift).
+
+- **Crashes** (`ret_14d <= -25 %`, first day of a cluster, 45-day cooldown): six. Followed
+  by a rise (90 d): 2017-09-15 (+403 %), 2020-03-13 (+108 %), 2021-05-20 (+22 %); by a
+  further fall: 2017-12-31 (-45 %), 2018-03-17 (-20 %), 2018-11-21 (-15 %). No on-chain
+  feature separates the two groups: MVRV 2.37 / 1.38 / 2.13 against 2.94 / 1.55 / 0.98
+  (the lowest, 2018-11, kept falling), 30-day exchange netflow +0.2 / 0.0 / +0.8 % of
+  supply against +1.2 / +0.3 / +0.6 %, the trend (`sma50_to_sma200`) and hash rate overlap
+  too. Three against three is no sample: a crash classifier cannot be learned here.
+- **Quintiles over every discovery day** (net long 14 d): exchange outflows are the most
+  monotonic (`exch_netflow_7d` lowest fifth +8.0 %, 68 % winners; highest -0.5 .. +2.5 %;
+  `exch_supply_chg_30d` lowest fifth +8.2 %, 72 %), and inflows in a downtrend lose for a
+  long (-2.4 .. -3.7 %, 69-71 days), so gain for a short. But that history is hindsight
+  (source note 164). MVRV is U-shaped: the lowest fifth (<= 1.34) +4.7 % and the highest
+  (>= 2.51) +7.7 %, the best long: "high MVRV -> short" is contradicted by discovery.
+  Active addresses and the 30/60-day hash rate show no monotonic relation (the lowest
+  hash fifth, "miner capitulation", +0.4 %, worse than the drift).
+- The perpetual's data has two years of discovery: 92 downtrend days with funding, 57 with
+  open interest; a capitulation with funding < 0 happened on 8 discovery days.
+
+## Grammar btc_v2 (pre-registered 2026-12-05, before any run): no rule registered
+
+Written and committed before any btc_v2 label of validation or holdout was read. Code:
+`research/btc_grammar_v2.py` (the candidates, the flags, `REGISTERED`), the power in
+`research/btc_power.py`, its table `docs/btc_v2_power.csv`.
+
+**Candidates: 26 daily rules** (cadence 1d, horizons 3 / 7 / 14 d), each with its logic in
+one line: on-chain valuation (MVRV low -> long, high -> short), exchange flows (outflows ->
+long, inflows in a downtrend -> short), the owner's downtrend short with overheated longs
+(downtrend = `sma50_to_sma200 < 0` and `close_to_sma200 < 0`, with funding above the
+baseline, a funding spike, rising open interest or a positive premium), and capitulation
+(a crash with open interest cut and/or funding < 0 -> long, perpetual era). Quantile legs
+are discovery quantiles (as btc_v1); the perpetual's legs are fixed flags where a
+discovery quantile would be stale (funding 7d above Binance's baseline 0.01 % / 8 h, i.e.
+0.0021; funding < 0; premium > 0; MVRV < 1). The 3-hour cadence is left out (no candidate
+reads intraday data, and each test lowers the power of the others).
+
+**Power criterion** (fixed before the table was computed): from discovery only, the
+expected validation events (fire rate x 1 277 days) and the standard error of the
+validation mean (gate 3's day-block bootstrap on the discovery fires, scaled to the
+expected events); minimum detectable effect at 80 % power for one-sided BH at 5 % in the
+family `btc:` in the worst case (one true rule: alpha / m), m = btc_v1's 218 records at
+gate 3 + the 26 candidates = 244 (z 3.53). A candidate is registered only if its
+discovery mean net > 0, its expected validation events >= 30 (a minimum of events: note
+163's one-event p) and its power >= 80 % if validation repeated the discovery mean -
+generous, since a selected rule's discovery mean overstates what follows.
+
+| # | Rule | Logic | Disc. events | Disc. mean | Val. events exp. | MDE | Power | Power, own family | Dropped |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | mvrv < q10 -> long 14d | deep under realized cost: holders capitulated, sellers exhausted | 220 | +5.0 % | 128 | 14.7 % | 2 % | 8 % | power |
+| 2 | mvrv < q10 -> long 7d | the same, shorter hold | 220 | +2.1 % | 128 | 7.4 % | 1 % | 5 % | power |
+| 3 | mvrv < q20 -> long 14d | the same at a looser level | 439 | +4.7 % | 255 | 11.2 % | 4 % | 15 % | power |
+| 4 | price below realized price (mvrv < 1) -> long 14d | price below the average coin's cost basis: historic accumulation zone | 140 | +3.3 % | 260 | 9.8 % | 2 % | 7 % | power |
+| 5 | mvrv > q90 -> short 14d | far above cost basis: profit-taking supply overhangs | 220 | -7.6 % | 128 | 25.5 % | 0 % | 0 % | mean <= 0 |
+| 6 | mvrv > q90 -> short 7d | the same, shorter hold | 220 | -3.7 % | 128 | 12.1 % | 0 % | 0 % | mean <= 0 |
+| 7 | drawdown_365d < q10 and mvrv < q20 -> long 14d | deep drawdown at low valuation: value, not a falling knife | 219 | -0.5 % | 127 | 15.1 % | 0 % | 0 % | mean <= 0 |
+| 8 | exch_netflow_7d < q20 -> long 7d | coins leaving exchanges: less supply for sale | 439 | +3.8 % | 255 | 5.5 % | 30 % | 54 % | power |
+| 9 | exch_netflow_7d < q20 -> long 14d | the same, longer hold | 439 | +8.0 % | 255 | 11.1 % | 35 % | 60 % | power |
+| 10 | exch_netflow_30d < q20 -> long 14d | a month of outflows: sustained accumulation | 439 | +7.2 % | 255 | 10.8 % | 26 % | 50 % | power |
+| 11 | exch_supply_chg_30d < q20 -> long 14d | exchange balances falling: supply squeeze | 439 | +8.2 % | 255 | 10.6 % | 44 % | 69 % | power |
+| 12 | downtrend and exch_netflow_7d > q80 -> short 7d | coins sent to exchanges in a downtrend: holders preparing to sell | 70 | +1.5 % | 130 | 10.4 % | 0 % | 1 % | power |
+| 13 | downtrend and exch_netflow_7d > q80 -> short 14d | the same, longer hold | 70 | +3.1 % | 130 | 17.4 % | 0 % | 2 % | power |
+| 14 | downtrend and exch_supply_chg_30d > q80 -> short 14d | exchange balances rising in a downtrend: supply overhang | 69 | +2.1 % | 128 | 13.6 % | 0 % | 1 % | power |
+| 15 | downtrend -> short 7d | below a falling SMA200: the trend continues | 540 | -1.1 % | 1000 | 2.8 % | 0 % | 0 % | mean <= 0 |
+| 16 | downtrend -> short 14d | the same, longer hold | 540 | -2.1 % | 1004 | 5.9 % | 0 % | 0 % | mean <= 0 |
+| 17 | downtrend and funding 7d above the baseline -> short 3d | longs pay above baseline against the trend: crowded, fuel for a flush | 5 | -5.6 % | 9 | 7.3 % | 0 % | 0 % | mean <= 0 |
+| 18 | downtrend and funding 7d above the baseline -> short 7d | the same, longer hold | 5 | -3.9 % | 9 | 13.3 % | 0 % | 0 % | mean <= 0 |
+| 19 | downtrend and funding_z_30d > q80 -> short 7d | funding spiking against the trend: late longs | 20 | -9.0 % | 37 | 9.8 % | 0 % | 0 % | mean <= 0 |
+| 20 | downtrend and oi_chg_7d > q80 -> short 3d | leverage built into a downtrend: liquidation fuel | 3 | +0.0 % | 8 | 9.3 % | 0 % | 0 % | events |
+| 21 | downtrend and oi_chg_7d > q80 -> short 7d | the same, longer hold | 3 | -0.3 % | 8 | 8.3 % | 0 % | 0 % | mean <= 0 |
+| 22 | downtrend and premium 7d > 0 -> short 7d | perp above spot in a downtrend: longs chase a bounce | 6 | -4.2 % | 11 | 7.6 % | 0 % | 0 % | mean <= 0 |
+| 23 | ret_7d < q10 and oi_chg_7d < q20 and funding 7d < 0 -> long 7d | crash with leverage flushed and shorts paying: forced selling is done | 2 | +4.6 % | 5 | 3.2 % | 100 % | 100 % | events |
+| 24 | ret_7d < q10 and oi_chg_7d < q20 and funding 7d < 0 -> long 14d | the same, longer hold | 2 | +3.1 % | 6 | 4.3 % | 36 % | 61 % | events |
+| 25 | ret_7d < q10 and funding 7d < 0 -> long 7d | crash with shorts paying: crowded short side, squeeze risk | 8 | +16.9 % | 15 | 20.9 % | 50 % | 74 % | events |
+| 26 | ret_7d < q10 and oi_chg_7d < q20 -> long 7d | crash with open interest cut: liquidations cleared | 43 | +0.8 % | 116 | 6.7 % | 0 % | 1 % | power |
+
+**Result: 0 of 26 detectable, so none is registered and btc_v2 has no run.** The best,
+falling exchange supply -> long 14 d, has 44 % power at m = 244 (69 % even as its own
+family of 26, which is not the criterion), and its history is hindsight; the owner's
+downtrend shorts lose in discovery (a bull market) or have 8-37 expected validation
+events; three capitulation rules have 5-15 (the 99.8 % "power" of rule 23 is two
+discovery events), the fourth earns +0.8 % with 0.1 % power. One series with 3.5 years of validation cannot confirm a timing rule of a
+plausible size after BH over the family: a 14-day rule fires on overlapping days, so its
+~250 events are about 90 independent periods at most.
+
+**Protocol that would have applied** (recorded for a later grammar; unchanged without the
+owner's decision): gates 1-5 and the perpetual-era check as btc_v1, BH over the whole
+family `btc:` (btc_v1's records included), a rule with < 30 validation events or < 15
+validation days cannot pass gate 3 (its p counts as 1 in the family); a survivor opens the
+holdout once: decisions from 2025-07-01 with labels exiting before the opening day, it is
+confirmed if it has >= 15 holdout events and a mean net > 0, else it is dropped; the
+holdout is read for no other rule and never again for this one. Candidates that were not
+registered were never evaluated on validation and are not in the ledger (34 976). Per the
+pre-registration: no second pass, no new candidates or levels, without the owner's
+decision.
+
 ## Stages
 
 | | What | State |
@@ -213,4 +313,5 @@ the owner's decision.
 | B2 | BTC features (daily, 3-hourly) and labels, leakage tests | done 2026-12-05 |
 | B3 | BTC tab, morning block, MCP `btc` | done 2026-12-05 |
 | B4 | grammar `btc_v1` pre-registration and run, gates 1-5 | done 2026-12-05: no survivor |
+| B4b | on-chain data (CoinMetrics), reconnaissance on discovery, grammar `btc_v2` with power | done 2026-12-05: 0 of 26 detectable, none registered |
 | B5 | candidates, forward clock, intraday alerts | |
