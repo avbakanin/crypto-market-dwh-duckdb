@@ -139,8 +139,9 @@ unit_tests:
       Two decisions, HAR at 4 hours (coefficients 0: variance 4) and EWMA at 24 hours: the
       first's EWMA variance (0.24) is lifted to the 4-hour one (non-decreasing in the
       horizon), the second's (24) is not. An FOMC at exactly entry + 4 h is inside the
-      first decision's trades (lifting the 4-hour variance by (2^2 - 1) x 4 normal hours,
-      the 24-hour one by the larger (1.5^2 - 1) x 24) and at exactly the entry of the
+      first decision's trades (lifting the 4-hour variance by (2^2 - 1) x 4 normal hours to
+      16, the 24-hour one by the larger (1.5^2 - 1) x 24 to 9, then to the 4-hour 16 by the
+      running maximum) and at exactly the entry of the
       second, so outside; a CPI whose ratios are below 1 adds nothing but is listed; an
       NFP has no ratio and is ignored. MAE = z x sigma_event, leverage 1 / (|MAE| + 1 %).
     model: mart_btc_risk
@@ -184,7 +185,7 @@ unit_tests:
             -4.5 * sigma_event as mae_short_p99, 1 / (4.5 * sigma_event + 0.01) as lev_short_p99
         from (values
             ('2026-12-09 12:00:00+00', 4, 'har_log', 2.0, 4.0, 'FOMC 12-09 17:00'),
-            ('2026-12-09 12:00:00+00', 24, 'ewma', 2.0, 3.0, 'FOMC 12-09 17:00, CPI 12-10 08:30'),
+            ('2026-12-09 12:00:00+00', 24, 'ewma', 2.0, 4.0, 'FOMC 12-09 17:00, CPI 12-10 08:30'),
             ('2026-12-09 16:00:00+00', 4, 'har_log', 2.0, 2.0, null),
             ('2026-12-09 16:00:00+00', 24, 'ewma', sqrt(24.0), sqrt(24.0), 'CPI 12-10 08:30')
         ) as t (decision_time, horizon_hours, model, sigma, sigma_event, events_in_window)

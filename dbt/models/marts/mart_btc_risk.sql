@@ -8,7 +8,7 @@
 --   (ratio^2 - 1) x its window of normal hourly variance, the ratio being BTC's mean
 --   absolute return after such releases against ordinary days (mart_market_event_summary,
 --   all events): the 4-hour one for a horizon under 24 hours, else the larger of the 4- and
---   24-hour ones;
+--   24-hour ones; non-decreasing in the horizon as sigma;
 -- - mae_<side>_p<p>: the adverse move p of trades stayed above (seed btc_mae_quantiles, z
 --   sigmas of the forecast, checked out of sample), and lev_<side>_p<p> = 1 / (|mae| + the
 --   1 % maintenance margin): the leverage that move does not liquidate.
@@ -86,18 +86,35 @@ events as (
 
 ),
 
-risk as (
+with_events as (
 
     select
         f.decision_time,
         f.horizon_hours,
         f.model,
-        sqrt(f.variance) as sigma,
-        sqrt(f.variance * (1 + coalesce(e.extra_hours, 0) / f.horizon_hours)) as sigma_event,
+        f.variance,
+        f.variance * (1 + coalesce(e.extra_hours, 0) / f.horizon_hours) as variance_event,
         e.events_in_window
     from forecasts as f
     left join events as e
         on e.decision_time = f.decision_time and e.horizon_hours = f.horizon_hours
+
+),
+
+risk as (
+
+    -- The event-raised variance is non-decreasing in the horizon too.
+    select
+        decision_time,
+        horizon_hours,
+        model,
+        sqrt(variance) as sigma,
+        sqrt(max(variance_event) over (
+            partition by decision_time order by horizon_hours
+            rows between unbounded preceding and current row
+        )) as sigma_event,
+        events_in_window
+    from with_events
 
 )
 

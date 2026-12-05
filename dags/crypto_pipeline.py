@@ -3,7 +3,7 @@
 Its shape depends on PIPELINE_MODE (who owns the landing zone, see ingestion/settings.py):
 
 follow  check_environment -> load_raw -> source_freshness -> dbt_build -> dq_log -> export_marts
-        dq_log -> signals, screener (next to export_marts, in both modes)
+        dq_log -> signals, screener, btc_message (next to export_marts, in both modes)
         signals, screener -> hypothesis_engine (once a week)
         The Snowflake original extracts into the landing zone (at :07) and this stack mounts
         it read-only: no extract tasks, and the run comes 30 minutes later, at :37.
@@ -26,6 +26,10 @@ own     check_environment -> extract x8 (in parallel) -> load_raw -> ... (as abo
   decisions to data/signals/log/ and sends them to Telegram as a paper test; later runs
   of the day find it logged (skipped). A day whose entry (01:00 UTC) passes without a
   decision is logged as missed by the next run.
+* The BTC message (signals/btc_message.py, docs/btc_track.md): after the DQ log check,
+  every run sends BTC's state at its newest 3-hourly decision, the expected volatility and
+  the leverage that survives, similar days of the past (CONTEXT); a decision already sent,
+  or older than 6 hours, is skipped.
 * The hypothesis engine (research/engine.py, docs/hypothesis_engine.md): the first run of
   each week (from Sunday 00:07 UTC) puts new grammar rules through gates 1-5 and re-runs
   gates 3-5 over all; later runs of the week are skipped. After signals and the screener,
@@ -190,6 +194,17 @@ with DAG(
         execution_timeout=timedelta(minutes=10),
     )
 
+    # The BTC message after every run (signals/btc_message.py, docs/btc_track.md): BTC's
+    # state, expected volatility and leverage, similar days of the past; CONTEXT. One per
+    # 3-hourly decision: nothing new (sent already, or stale data) skips. Not retried: the
+    # next run sends its own decision.
+    btc_message = project_task(
+        "btc_message",
+        f"python -m signals.btc_message --nothing-new-exit-code {SKIPPED}",
+        skip_on_exit_code=SKIPPED,
+        execution_timeout=timedelta(minutes=5),
+    )
+
     # Weekly (the engine keeps the week of its last run); not retried: next run tries again.
     hypothesis_engine = project_task(
         "hypothesis_engine",
@@ -203,4 +218,5 @@ with DAG(
     else:
         check_environment >> load_raw
     load_raw >> source_freshness >> dbt_build >> dq_log >> [export_marts, signals, screener]
+    dq_log >> btc_message
     [signals, screener] >> hypothesis_engine

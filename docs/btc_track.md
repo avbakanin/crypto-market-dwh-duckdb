@@ -348,6 +348,30 @@ explains about a quarter to a third of the log realized variance (typical for BT
 leverage is calibrated out of sample within 1-4 points of its target. SQL and Python agree
 to 1e-14 on every decision.
 
+## BTC message (B5)
+
+`signals/btc_message.py`, the DAG's `btc_message` task after the DQ log check: every run
+(every 3 hours) sends one Telegram message for BTC's newest 3-hourly decision, marked
+CONTEXT, not a signal. Its parts:
+
+- state: price, 3 h / 24 h / 7 d / 30 d returns, vs SMA 200, drawdown from the 365-day
+  high, 30-day volatility; MVRV and realized price (read from day D-2), funding, open
+  interest, premium;
+- expected move and the leverage a long or a short survives at 90 / 95 / 99 %
+  (`mart_btc_risk`, events in the window included);
+- the 5 most similar days before the holdout (z-distance on the 30-day return, vs SMA 200,
+  drawdown, volatility, MVRV; 14 days apart) with their next 7 / 14 days long and 30 days
+  price, and the median of the 10 nearest against every day's;
+- when BTC is down 15 % or more in 14 days: the crashes before the holdout (14 days down
+  25 %, 45 days apart) and what followed;
+- which rules fire: none, since no BTC rule passed its gates (btc_v1 0 of 3 360, btc_v2 0
+  of 26 with the power to be tested).
+
+The past compared with ends 31 days before the holdout, so no outcome inside it is read.
+One message per decision: `data/signals/btc/<T>.txt` is written after sending; a decision
+sent already, or older than 6 hours, is skipped. No candidates, forward clock or
+CANDIDATE / PAPER marks: they need a survivor.
+
 ## Stages
 
 | | What | State |
@@ -357,4 +381,4 @@ to 1e-14 on every decision.
 | B3 | BTC tab, morning block, MCP `btc` | done 2026-12-05 |
 | B4 | grammar `btc_v1` pre-registration and run, gates 1-5 | done 2026-12-05: no survivor |
 | B4b | on-chain data (CoinMetrics), reconnaissance on discovery, grammar `btc_v2` with power; volatility forecast and leverage | done 2026-12-05: 0 of 26 detectable, none registered; `mart_btc_risk` |
-| B5 | candidates, forward clock, intraday alerts | |
+| B5 | BTC message after every run; candidates, forward clock, intraday alerts | done 2026-12-05: CONTEXT message; no candidates (no survivor) |

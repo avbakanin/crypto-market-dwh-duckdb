@@ -101,6 +101,7 @@ LOAD_AND_AFTER = {
     "export_marts",
     "signals",
     "screener",
+    "btc_message",
     "hypothesis_engine",
 }
 
@@ -153,6 +154,7 @@ def test_a_follower_has_no_extract_and_loads_after_the_check(follower: DAG) -> N
         "export_marts": {"dq_log"},
         "signals": {"dq_log"},
         "screener": {"dq_log"},
+        "btc_message": {"dq_log"},
         "hypothesis_engine": {"signals", "screener"},
     }
 
@@ -169,12 +171,14 @@ def test_an_owner_extracts_in_parallel_between_the_check_and_the_load(owner: DAG
         "export_marts": {"dq_log"},
         "signals": {"dq_log"},
         "screener": {"dq_log"},
+        "btc_message": {"dq_log"},
         "hypothesis_engine": {"signals", "screener"},
     }
 
 
 def test_only_nothing_new_skips_the_extracts_and_the_load(pipeline: DAG) -> None:
     skipping = extracts_of(pipeline) | {"load_raw", "signals", "screener", "hypothesis_engine"}
+    skipping |= {"btc_message"}
     for task_id, task in pipeline.task_dict.items():
         if task_id in skipping:
             assert task.bash_command.endswith("--nothing-new-exit-code 99"), task_id
@@ -204,6 +208,7 @@ def test_retries_only_where_a_retry_can_help(pipeline: DAG) -> None:
         "export_marts": 1,
         "signals": 0,
         "screener": 0,
+        "btc_message": 0,
         "hypothesis_engine": 0,
     }
 
@@ -246,6 +251,15 @@ def test_the_screener_sends_context_after_every_check_passed(pipeline: DAG) -> N
     assert screener.bash_command == f"{PROJECT_BIN}{command}"
     assert screener.upstream_task_ids == {"dq_log"}
     assert screener.trigger_rule == TriggerRule.ALL_SUCCESS
+
+
+def test_the_btc_message_follows_every_check_passed(pipeline: DAG) -> None:
+    task = pipeline.task_dict["btc_message"]
+    command = "python -m signals.btc_message --nothing-new-exit-code 99"
+    assert task.bash_command == f"{PROJECT_BIN}{command}"
+    assert task.upstream_task_ids == {"dq_log"}
+    assert task.trigger_rule == TriggerRule.ALL_SUCCESS
+    assert task.downstream_task_ids == set()  # nothing waits for a message
 
 
 def test_the_hypothesis_engine_runs_weekly_after_signals_and_the_screener(pipeline: DAG) -> None:

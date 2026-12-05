@@ -68,6 +68,7 @@ Funding cold (shorts pay):
 | 📊 MONITOR | realized against promised, drift of the market against the history, late outcomes, missed days; 🚨 / ✅ go out separately when an alert appears or clears |
 | 📅 EVENTS | only on days with a FOMC decision, CPI, payrolls or Deribit expiry today or tomorrow: how much bigger the move usually is, direction with its interval, survival of a 10x position, paper positions held through it |
 | 🔎 CONTEXT | untested screens (funding extremes, open interest spikes, squeeze setups, top traders vs the crowd) |
+| ₿ BTC | after every run (every 3 hours): BTC's state, its expected move per hold (4 h .. 14 d, FOMC / CPI included) and the leverage a long or short survives with 95 / 99 % probability (calibrated out of sample), the most similar days before 2025-07 and what followed, past crashes when BTC falls hard; no BTC rule has passed its gates (docs/btc_track.md) |
 | ❌ / ⚠️ | a failed task with its log tail; DQ warnings that grew; a dbt build over 15 minutes |
 
 ## Where it stands
@@ -167,6 +168,7 @@ flowchart LR
 | data.binance.vision | every `*USDT` perpetual since 2019-09 (933 contracts, delisted included): 1d and 1h candles, funding, open interest and long/short metrics, premium index, order book depth (from 2023), spot 1d candles |
 | Binance APIs | the last 35 days of the same (the archive publishes a day late), contract list, liquidations (websocket service) |
 | Deribit, DefiLlama, FRED | BTC implied volatility (DVOL), stablecoin supply, rates and VIX: the market regime |
+| CoinMetrics Community | BTC on-chain: MVRV and realized price, exchange flows and supply, active addresses, hash rate (daily from 2013, read from day D-2) |
 | FRED API (ALFRED), federalreserve.gov | CPI and payrolls releases as first published, their schedule, the fed funds target and the 2-year yield; FOMC dates (a seed): the event calendar |
 | First study (23 coins) | spot candles, funding, open interest, long/short from the APIs, kept for the pumps marts |
 
