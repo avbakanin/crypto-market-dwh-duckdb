@@ -13,3 +13,24 @@ sources:
         description: >
           Hourly candles as received, {"timestamp": seconds (the hour's open), "open",
           "high", "low", "close", "volume" (BTC)} as text.
+
+  - name: coinmetrics
+    description: >
+      CoinMetrics Community API daily on-chain metrics of BTC (ingestion/extract_market.py,
+      no key): RAW journal as received, one row per day, plus lineage columns. A day is
+      published about 01:00-03:30 UTC of the next day and written once every metric has a
+      value; history before the first batch is CoinMetrics' revised values (source note 164).
+    schema: raw
+    loader: ingestion/extract_market.py
+    tables:
+      - name: coinmetrics_btc_1d
+        description: >
+          {"asset": "btc", "time": "<day>T00:00:00.000000000Z", <metric>: text, <metric>-status,
+          <metric>-status-time, ...} for PriceUSD, CapMrktCurUSD, CapMVRVCur, SplyCur,
+          AdrActCnt, HashRate, FlowInExNtv, FlowOutExNtv, SplyExNtv.
+        config:
+          loaded_at_field: "(payload->>'time')[1:10]::date::timestamptz + interval 1 day"
+          freshness:
+            # Published ~03:00 UTC of the next day: two days old at most before it is late.
+            warn_after: {count: 54, period: hour}
+            error_after: null

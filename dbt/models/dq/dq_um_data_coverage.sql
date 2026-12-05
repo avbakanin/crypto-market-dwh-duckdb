@@ -4,7 +4,7 @@
 -- compared row by row with the Snowflake baseline, so kept apart). data_from and data_to
 -- are moments: the first and last point of the series, for a candle its end (open + its
 -- interval), for a daily market value the end of its day. symbol_count: contracts, spot
--- pairs, or series (currency, FRED series; 1 for the stablecoin supply).
+-- pairs, or series (currency, FRED series; 1 for the stablecoin supply and CoinMetrics).
 -- A view: the reading session's TimeZone must not matter, so days become UTC midnights
 -- explicitly and a candle day is 24 hours (calendar arithmetic follows the TimeZone).
 -- Every dataset gets a row even when its staging model is empty (row_count 0).
@@ -29,6 +29,7 @@
     ('deribit_dvol_1d', 'stg_market__deribit_dvol_1d', 'currency', 'trade_date'),
     ('fred_daily', 'stg_market__fred_daily', 'series_id', 'observation_date'),
     ('defillama_stablecoins_1d', 'stg_market__stablecoins_1d', "'stablecoins'", 'trade_date'),
+    ('coinmetrics_btc_1d', 'stg_btc__coinmetrics_1d', "'btc'", 'metric_date'),
 ] %}
 {%- set names = candles | map(attribute=0) | list
     + points | map(attribute=0) | list

@@ -17,6 +17,15 @@ Three landing zones, each with its own watermark (the newest record per file):
   From the day after the watermark; FRED revises none of these series. DGS2 (the 2-year
   yield's move on a release day) and DFEDTARU (the fed funds target's upper limit, in force
   from the day after a decision) are the outcomes of the macro events (docs/events.md).
+- coinmetrics_btc_1d/<batch>/BTC.json: CoinMetrics Community API daily on-chain metrics of
+  BTC (no key; COINMETRICS_METRICS), one record per day as received, the "-status" fields
+  ("flash" when first published, "reviewed" later) included. A day is published about
+  01:00-03:30 UTC of the next day (source note 164), so the 00:07 run of D has D-2. A day
+  is written only once every requested metric has a value; the first day without one stops
+  the batch (it and later days wait for the next run). The history before the first batch
+  is CoinMetrics' revised values, not what was known then (exchange flows and supply move
+  when addresses are attributed later, source note 164); point in time from the first
+  batch on.
 A record is extracted once (the first value seen): what the pipeline knew, as it knew it.
 One as-of moment for all.
 """
@@ -43,6 +52,7 @@ DAY_MS = 86_400_000
 DVOL_DIR = LANDING_ZONE_DIR / "deribit_dvol_1d"
 STABLECOINS_DIR = LANDING_ZONE_DIR / "defillama_stablecoins_1d"
 FRED_DIR = LANDING_ZONE_DIR / "fred_daily"
+COINMETRICS_DIR = LANDING_ZONE_DIR / "coinmetrics_btc_1d"
 
 DVOL_URL = "https://www.deribit.com/api/v2/public/get_volatility_index_data"
 DVOL_CURRENCIES = ("BTC", "ETH")
@@ -52,6 +62,20 @@ STABLECOINS_FILE = "ALL"
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 FRED_SERIES = ("VIXCLS", "DGS10", "SP500", "DGS2", "DFEDTARU")
 FRED_START = date(2015, 1, 1)
+COINMETRICS_URL = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics"
+COINMETRICS_FILE = "BTC"
+COINMETRICS_START = date(2013, 1, 1)  # a year of history before the 365-day windows of 2014
+COINMETRICS_METRICS = (
+    "PriceUSD",  # reference rate at 00:00 UTC of the next day
+    "CapMrktCurUSD",
+    "CapMVRVCur",  # market cap / realized cap: realized price = PriceUSD / CapMVRVCur
+    "SplyCur",
+    "AdrActCnt",
+    "HashRate",
+    "FlowInExNtv",  # BTC sent to exchanges that day
+    "FlowOutExNtv",
+    "SplyExNtv",  # BTC held by exchanges at the day's end
+)
 
 TIMEOUT_S = 30
 MAX_RETRIES = 5
@@ -191,17 +215,71 @@ def extract_fred(client: HttpClient, now_ms: int, output_dir: Path = FRED_DIR) -
     return writer.finish()
 
 
+def coinmetrics_days(client: HttpClient, start: date) -> list[dict]:
+    """Records of every published day from start on (following next_page_url), oldest
+    first, cut before the first day missing a metric."""
+    params: dict[str, Any] | None = {
+        "assets": "btc",
+        "metrics": ",".join(COINMETRICS_METRICS),
+        "frequency": "1d",
+        "start_time": start.isoformat(),
+        "page_size": 10_000,
+        "paging_from": "start",
+    }
+    url, rows = COINMETRICS_URL, []
+    while True:
+        page = client.json(url, params)
+        rows += page.get("data", [])
+        url, params = page.get("next_page_url"), None
+        if not url:
+            break
+    complete = []
+    for row in sorted(rows, key=lambda r: r["time"]):
+        if any(row.get(m) in (None, "") for m in COINMETRICS_METRICS):
+            break
+        complete.append(row)
+    return complete
+
+
+def coinmetrics_ms(row: dict) -> int:
+    return day_ms(row["time"][:10])
+
+
+def extract_coinmetrics(
+    client: HttpClient, now_ms: int, output_dir: Path = COINMETRICS_DIR
+) -> Path | None:
+    mark = high_water_marks(output_dir).get(COINMETRICS_FILE)
+    start = (
+        datetime.fromtimestamp(mark / 1000, tz=UTC).date() + timedelta(days=1)
+        if mark is not None
+        else COINMETRICS_START
+    )
+    rows = [
+        r
+        for r in coinmetrics_days(client, start)
+        if coinmetrics_ms(r) >= day_ms(start.isoformat()) and coinmetrics_ms(r) + DAY_MS <= now_ms
+    ]
+    print(f"CoinMetrics: {len(rows)} new days")
+    writer = BatchWriter(output_dir, now_ms, "1d")
+    if rows:
+        writer.add(COINMETRICS_FILE, rows, stats([coinmetrics_ms(r) for r in rows]))
+    return writer.finish()
+
+
 def extract_all(client: HttpClient, now_ms: int) -> list[Path]:
     written = [
         extract_dvol(client, now_ms),
         extract_stablecoins(client, now_ms),
         extract_fred(client, now_ms),
+        extract_coinmetrics(client, now_ms),
     ]
     return [b for b in written if b is not None]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = parse_extract_args("Extract market-regime series (DVOL, stablecoins, FRED).", argv)
+    args = parse_extract_args(
+        "Extract market-regime series (DVOL, stablecoins, FRED, CoinMetrics).", argv
+    )
     now_ms = int(time.time() * 1000)
     # requests' own User-Agent: FRED holds a request with another one (even a browser's)
     # until it times out (source note 148).

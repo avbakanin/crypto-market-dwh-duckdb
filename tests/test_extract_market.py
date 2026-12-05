@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -147,3 +148,83 @@ def test_client_retries_transient_errors_only() -> None:
     assert client.get("u").status_code == 200
     with pytest.raises(em.SourceError):
         em.HttpClient(FakeSession([404]), sleep=lambda _: None).get("u")  # type: ignore[arg-type]
+
+
+class FakeCoinMetrics:
+    """CoinMetrics pages of `page` days from 2013-01-01; `missing` days lack HashRate."""
+
+    def __init__(self, days: int, page: int = 3, missing: tuple[int, ...] = ()) -> None:
+        self.days, self.page, self.missing = days, page, missing
+        self.calls: list[tuple[str, dict | None]] = []
+
+    def row(self, k: int) -> dict:
+        day = em.COINMETRICS_START.toordinal() + k
+        time_ = f"{date.fromordinal(day).isoformat()}T00:00:00.000000000Z"
+        row = {"asset": "btc", "time": time_, **{m: str(k + 1) for m in em.COINMETRICS_METRICS}}
+        row["FlowInExNtv-status"] = "flash"
+        if k in self.missing:
+            del row["HashRate"]
+        return row
+
+    def json(self, url: str, params: dict[str, Any] | None = None) -> Any:
+        self.calls.append((url, params))
+        if url == em.COINMETRICS_URL:
+            assert params is not None
+            first = date.fromisoformat(params["start_time"]).toordinal()
+            offset = first - em.COINMETRICS_START.toordinal()
+        else:  # a next_page_url: "next:<offset>"
+            offset = int(url.split(":")[1])
+        rows = [self.row(k) for k in range(offset, min(offset + self.page, self.days))]
+        more = offset + self.page < self.days
+        return {"data": rows, **({"next_page_url": f"next:{offset + self.page}"} if more else {})}
+
+
+def cm_now(days: int) -> int:
+    """01:00 UTC of the day after the last published one."""
+    return em.day_ms((em.COINMETRICS_START + timedelta(days=days)).isoformat()) + 3_600_000
+
+
+def test_coinmetrics_follows_pages_and_resumes_after_the_watermark(tmp_path: Path) -> None:
+    source = FakeCoinMetrics(days=7, page=3)
+    batch = em.extract_coinmetrics(source, cm_now(7), tmp_path)  # type: ignore[arg-type]
+    assert batch is not None
+    rows = records(batch, em.COINMETRICS_FILE)
+    assert [r["time"][:10] for r in rows][0] == "2013-01-01" and len(rows) == 7
+    assert rows[0]["FlowInExNtv-status"] == "flash"  # kept as received
+    assert read_manifest(batch)["symbols"]["BTC"]["last_ms"] == em.day_ms("2013-01-07")
+    assert source.calls[0][1]["metrics"] == ",".join(em.COINMETRICS_METRICS)
+    assert em.extract_coinmetrics(source, cm_now(7) + 1000, tmp_path) is None  # type: ignore[arg-type]
+    source.days = 8
+    later = em.extract_coinmetrics(source, cm_now(8), tmp_path)  # type: ignore[arg-type]
+    assert later is not None
+    assert [r["time"][:10] for r in records(later, em.COINMETRICS_FILE)] == ["2013-01-08"]
+    assert source.calls[-1][1]["start_time"] == "2013-01-08"
+
+
+def test_coinmetrics_stops_at_the_first_day_missing_a_metric(tmp_path: Path) -> None:
+    source = FakeCoinMetrics(days=6, page=10, missing=(3,))
+    batch = em.extract_coinmetrics(source, cm_now(6), tmp_path)  # type: ignore[arg-type]
+    assert batch is not None
+    assert len(records(batch, em.COINMETRICS_FILE)) == 3  # day 3 and later wait
+    source.missing = ()
+    later = em.extract_coinmetrics(source, cm_now(6) + 1000, tmp_path)  # type: ignore[arg-type]
+    assert later is not None
+    assert [r["time"][:10] for r in records(later, em.COINMETRICS_FILE)] == [
+        "2013-01-04", "2013-01-05", "2013-01-06"
+    ]  # fmt: skip
+
+
+def test_coinmetrics_skips_a_day_that_has_not_ended(tmp_path: Path) -> None:
+    source = FakeCoinMetrics(days=3)
+    batch = em.extract_coinmetrics(source, cm_now(2), tmp_path)  # type: ignore[arg-type]
+    assert batch is not None
+    assert len(records(batch, em.COINMETRICS_FILE)) == 2
+
+
+def test_file_names_pass_the_loaders_symbol_check() -> None:
+    # load_raw refuses a file whose name is not a SYMBOL_PATTERN (a lower-case "btc" failed
+    # the first CoinMetrics load).
+    from ingestion.load_raw import check_symbol
+
+    for name in (*em.DVOL_CURRENCIES, em.STABLECOINS_FILE, *em.FRED_SERIES, em.COINMETRICS_FILE):
+        assert check_symbol(name) == name

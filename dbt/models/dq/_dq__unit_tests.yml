@@ -119,6 +119,8 @@ unit_tests:
         rows: []
       - input: ref('stg_market__stablecoins_1d')
         rows: []
+      - input: ref('stg_btc__coinmetrics_1d')
+        rows: []
     expect:
       rows:
         - {dataset: um_archive_klines_1d, row_count: 2, symbol_count: 2, data_from: "2026-11-23 00:00:00+00:00", data_to: "2026-11-25 00:00:00+00:00", latest_batch_id: B2}
@@ -136,6 +138,7 @@ unit_tests:
         - {dataset: um_liquidations, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
         - {dataset: deribit_dvol_1d, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
         - {dataset: defillama_stablecoins_1d, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
+        - {dataset: coinmetrics_btc_1d, row_count: 0, symbol_count: 0, data_from: null, data_to: null, latest_batch_id: null}
 
   - name: dq_um_funding_irregular_steps_split_changes_from_misses
     description: >

@@ -62,6 +62,29 @@ models:
       - name: decision_date
         data_tests: [unique, not_null]
 
+  - name: int_btc__onchain_daily
+    description: >
+      BTC on-chain features per decision day D: CoinMetrics' values of day D-2 (published
+      about 01:00-03:30 UTC of D-1), from 2013; windows need every metric day.
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "onchain_date = decision_date - 2 and mvrv > 0 and realized_price_usd > 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            # From 2016 (discovery) every feature is there: a gap in CoinMetrics' days
+            # would blank a window and silently remove decisions from btc_v2.
+            expression: >
+              mvrv_chg_30d is not null and exch_netflow_7d is not null
+              and exch_netflow_30d is not null and exch_supply_share is not null
+              and exch_supply_chg_30d is not null and adr_7d_to_365d is not null
+              and hash_30d_to_60d is not null
+          config:
+            where: "decision_date >= date '2016-01-01'"
+    columns:
+      - name: decision_date
+        data_tests: [unique, not_null]
+
   - name: int_btc__features_3h
     description: >
       BTC intraday features per decision hour T (00, 03, .., 21 UTC) from the hourly candles
@@ -76,6 +99,51 @@ models:
         data_tests: [unique, not_null]
 
 unit_tests:
+  - name: btc_onchain_features_read_the_past_only
+    description: >
+      400 calm metric days (2026-01-01 .. 2027-02-04) and a 401st day with extreme values
+      and no MVRV (so it has no row of its own): every decision reads its D-2 day and the
+      days before, a window needs all its days. A mutant whose window reaches a later day
+      (lead, a following frame) or with a lag under 2 days fails.
+    model: int_btc__onchain_daily
+    given:
+      - input: ref('stg_btc__coinmetrics_1d')
+        format: sql
+        rows: |
+          select
+              date '2026-01-01' + i::integer as metric_date,
+              100.0::double as price_usd,
+              1.9e9::double as market_cap_usd,
+              case when i < 400 then 2.0 end::double as mvrv,
+              9.5e8::double as realized_cap_usd,
+              case when i < 400 then 50.0 end::double as realized_price_usd,
+              19000000.0::double as supply_btc,
+              case when i < 400 then 1000.0 else 1e9 end::double as active_addresses,
+              case when i < 400 then 100.0 else 1e9 end::double as hash_rate,
+              case when i < 400 then 10.0 else 1e9 end::double as exchange_inflow_btc,
+              10.0::double as exchange_outflow_btc,
+              case when i < 400 then 1000000.0 else 9000000.0 end::double as exchange_supply_btc,
+              'reviewed' as flow_status,
+              'B1' as _batch_id,
+              timestamptz '2026-12-05 00:00:00+00' as _loaded_at
+          from range(401) as r (i)
+    expect:
+      format: sql
+      rows: |
+        select
+            d + 2 as decision_date,
+            d as onchain_date,
+            2.0::double as mvrv,
+            50.0::double as realized_price_usd,
+            case when i >= 30 then 0.0 end::double as mvrv_chg_30d,
+            case when i >= 6 then 0.0 end::double as exch_netflow_7d,
+            case when i >= 29 then 0.0 end::double as exch_netflow_30d,
+            1000000.0::double / 19000000.0::double as exch_supply_share,
+            case when i >= 30 then 0.0 end::double as exch_supply_chg_30d,
+            case when i >= 364 then 0.0 end::double as adr_7d_to_365d,
+            case when i >= 59 then 0.0 end::double as hash_30d_to_60d
+        from (select i, date '2026-01-01' + i::integer as d from range(400) as r (i))
+
   - name: btc_daily_features_read_the_past_only
     description: >
       400 calm days (2026-01-01 .. 2027-02-04, the price 100 every hour) and day 400 changed
@@ -127,11 +195,13 @@ unit_tests:
         rows: []
       - input: ref('stg_market__fred_daily')
         rows: []
+      - input: ref('int_btc__onchain_daily')
+        rows: []
     expect:
       format: sql
       rows: |
         -- Every column: the price features are 0 once their window is full; the
-        -- perpetual, regime and FRED inputs are empty.
+        -- perpetual, regime, FRED and on-chain inputs are empty.
         select
             d as decision_date,
             d - 1 as feature_date,
@@ -184,7 +254,17 @@ unit_tests:
             null as vix_chg_7d,
             null as spx_ret_30d,
             null as dgs10,
-            null as dgs10_chg_30d
+            null as dgs10_chg_30d,
+            null as onchain_date,
+            null as mvrv,
+            null as realized_price_usd,
+            null as mvrv_chg_30d,
+            null as exch_netflow_7d,
+            null as exch_netflow_30d,
+            null as exch_supply_share,
+            null as exch_supply_chg_30d,
+            null as adr_7d_to_365d,
+            null as hash_30d_to_60d
         from (select i, date '2026-01-01' + i::integer as d from range(1, 401) as r (i))
 
   - name: btc_intraday_features_read_the_past_only

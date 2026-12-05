@@ -43,6 +43,21 @@ latest prices equal the perpetual's. Returns inside an era are the source's own.
 Volume-based features exist only in the perpetual era (Bitstamp and Binance spot volumes
 are not comparable with it).
 
+### On-chain data (B4b)
+
+CoinMetrics Community API (free, no key): `extract_market` writes
+`coinmetrics_btc_1d/<batch>/BTC.json`, one record per day as received (PriceUSD,
+CapMrktCurUSD, CapMVRVCur, SplyCur, AdrActCnt, HashRate, FlowInExNtv, FlowOutExNtv,
+SplyExNtv), from 2013, a day once every metric has a value; RAW `raw.coinmetrics_btc_1d`,
+staging `stg_btc__coinmetrics_1d` (first value seen of a day; realized cap and price from
+MVRV), `int_btc__onchain_daily`. A day is published about 01:00-03:30 UTC of the next day,
+so a decision on D (and every 3-hourly decision of D) reads D-2. History before the first
+batch (`20261205T202639Z`) is CoinMetrics' revised values: exchange flows and supply move
+when addresses are attributed later (hindsight), MVRV, supply, addresses and hash rate
+barely (source note 164). Checks: unit test (later days and a lag under 2 days change
+nothing), ranges, every feature present from 2016, freshness (54 h), the coverage table,
+and a warn check of PriceUSD against the spliced 23:00 close (8 %).
+
 ## Timing
 
 - Daily decision: D 00:07 UTC, bars to D-1 23:00, entry D 01:00 open (as the main track),
@@ -66,6 +81,7 @@ are not comparable with it).
 | perpetual | funding, open interest, long/short, taker, turnover, breadth (from `int_um__features_daily`); premium, spot share, book imbalance (from `int_um__structure_features_daily`) | 2020-02 .. 2023-01 |
 | regime | `dvol_btc`, `dvol_btc_chg_7d`, `stablecoins_chg_30d` | 2020-2021 |
 | macro | `vix`, `vix_chg_7d`, `spx_ret_30d`, `dgs10`, `dgs10_chg_30d` (`macros/fred_regime.sql`, shared with `int_market__regime_daily`) | 2015-2017 |
+| on-chain (D-2) | `mvrv`, `realized_price_usd`, `mvrv_chg_30d`, `exch_netflow_7d/30d` (share of supply), `exch_supply_share`, `exch_supply_chg_30d`, `adr_7d_to_365d`, `hash_30d_to_60d` (`int_btc__onchain_daily`) | 2014 |
 
 `int_btc__features_3h` (decision T, candles to T-1h): `ret_1h` .. `ret_72h`, `rv_24h`,
 `rv_24h_to_30d`, `close_to_sma24h/168h`, `range_pos_24h`, `hour_of_day`, `weekday`; from

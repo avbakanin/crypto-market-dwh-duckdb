@@ -25,3 +25,21 @@ models:
     columns:
       - name: open_time
         data_tests: [unique, not_null]
+
+  - name: stg_btc__coinmetrics_1d
+    description: >
+      CoinMetrics Community daily on-chain metrics of BTC from 2013, one row per metric day
+      (published about 01:00-03:30 UTC of the next day: a decision on D reads D-2).
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: >
+              price_usd > 0 and market_cap_usd > 0 and mvrv between 0.2 and 10
+              and supply_btc between 10000000 and 21000000 and active_addresses > 0
+              and hash_rate > 0 and exchange_inflow_btc >= 0 and exchange_outflow_btc >= 0
+              and exchange_supply_btc between 0 and supply_btc
+    columns:
+      - name: metric_date
+        data_tests:
+          - unique
+          - not_null

@@ -3,8 +3,8 @@
 -- of its days, else NULL. The perpetual's own features (funding, open interest, long/short,
 -- taker, turnover, breadth: int_um__features_daily; premium, spot share, book:
 -- int_um__structure_features_daily) and DVOL / stablecoins (int_market__regime_daily) start
--- 2020-2021; FRED from 2015 (macros/fred_regime.sql). Unit test: days from D on change
--- nothing.
+-- 2020-2021; FRED from 2015 (macros/fred_regime.sql); on-chain (CoinMetrics, day D-2:
+-- int_btc__onchain_daily) from 2014. Unit test: days from D on change nothing.
 
 {% set halvings = ['2012-11-28', '2016-07-09', '2020-05-11', '2024-04-20'] %}
 
@@ -145,7 +145,18 @@ select
     f.vix / nullif(f.vix_7d_before, 0) - 1 as vix_chg_7d,
     f.spx / nullif(f.spx_30d_before, 0) - 1 as spx_ret_30d,
     f.dgs10,
-    f.dgs10 - f.dgs10_30d_before as dgs10_chg_30d
+    f.dgs10 - f.dgs10_30d_before as dgs10_chg_30d,
+    -- On-chain (CoinMetrics, the values of D-2).
+    o.onchain_date,
+    o.mvrv,
+    o.realized_price_usd,
+    o.mvrv_chg_30d,
+    o.exch_netflow_7d,
+    o.exch_netflow_30d,
+    o.exch_supply_share,
+    o.exch_supply_chg_30d,
+    o.adr_7d_to_365d,
+    o.hash_30d_to_60d
 from closed as p
 left join {{ ref('int_um__features_daily') }} as u
     on u.decision_date = p.decision_date and u.symbol = 'BTCUSDT'
@@ -155,3 +166,4 @@ left join {{ ref('int_market__regime_daily') }} as r on r.decision_date = p.deci
 left join (
     {{ fred_regime_asof('fred_cutoffs') }}
 ) as f on f.decision_date = p.decision_date
+left join {{ ref('int_btc__onchain_daily') }} as o on o.decision_date = p.decision_date

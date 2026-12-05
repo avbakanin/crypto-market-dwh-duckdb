@@ -216,7 +216,13 @@ FRED_DAILY = RawDataset(
     table="raw.fred_daily",
     key_sql="payload->>'observation_date'",
 )
-MARKET_REGIME = (DERIBIT_DVOL_1D, DEFILLAMA_STABLECOINS_1D, FRED_DAILY)
+COINMETRICS_BTC_1D = RawDataset(
+    name="coinmetrics_btc_1d",
+    landing_dir=extract_market.COINMETRICS_DIR,
+    table="raw.coinmetrics_btc_1d",
+    key_sql="payload->>'time'",
+)
+MARKET_REGIME = (DERIBIT_DVOL_1D, DEFILLAMA_STABLECOINS_1D, FRED_DAILY, COINMETRICS_BTC_1D)
 
 # US macro release calendar from the FRED API (extract_events.py, docs/events.md).
 FRED_VINTAGES = RawDataset(
