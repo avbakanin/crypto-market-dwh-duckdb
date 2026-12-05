@@ -153,7 +153,7 @@ def test_a_follower_has_no_extract_and_loads_after_the_check(follower: DAG) -> N
         "export_marts": {"dq_log"},
         "signals": {"dq_log"},
         "screener": {"dq_log"},
-        "hypothesis_engine": {"signals"},
+        "hypothesis_engine": {"signals", "screener"},
     }
 
 
@@ -169,7 +169,7 @@ def test_an_owner_extracts_in_parallel_between_the_check_and_the_load(owner: DAG
         "export_marts": {"dq_log"},
         "signals": {"dq_log"},
         "screener": {"dq_log"},
-        "hypothesis_engine": {"signals"},
+        "hypothesis_engine": {"signals", "screener"},
     }
 
 
@@ -248,11 +248,11 @@ def test_the_screener_sends_context_after_every_check_passed(pipeline: DAG) -> N
     assert screener.trigger_rule == TriggerRule.ALL_SUCCESS
 
 
-def test_the_hypothesis_engine_runs_weekly_after_signals(pipeline: DAG) -> None:
+def test_the_hypothesis_engine_runs_weekly_after_signals_and_the_screener(pipeline: DAG) -> None:
     engine = pipeline.task_dict["hypothesis_engine"]
     command = "python -m research.engine --once-a-week --nothing-new-exit-code 99"
     assert engine.bash_command == f"{PROJECT_BIN}{command}"
-    assert engine.upstream_task_ids == {"signals"}
+    assert engine.upstream_task_ids == {"signals", "screener"}
 
 
 def _callbacks(value: object) -> list[object]:

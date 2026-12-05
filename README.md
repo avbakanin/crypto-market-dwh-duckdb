@@ -121,7 +121,7 @@ flowchart LR
         build --> exp["export_marts"]
         build --> sig["signals 00:07<br/>forward test"]
         build --> scr["screener 00:07<br/>candidates, monitor,<br/>events, context"]
-        sig --> eng["hypothesis_engine<br/>weekly"]
+        sig & scr --> eng["hypothesis_engine<br/>weekly"]
     end
     subgraph wh["DuckDB file"]
         direction TB

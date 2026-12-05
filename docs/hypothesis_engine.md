@@ -113,7 +113,8 @@ after the daily close and reports what history says. No orders.
   hypothesis ledger as `rule:<hash>` once. A run writes `<run_id>/rules.parquet` (gates
   passed), `survivors.json` (with whole-period events, hit rate, median, MAE p10) and
   `manifest.json` (funnel, settings, week, git).
-- Weekly: DAG task `hypothesis_engine` after `signals` (also when signals skipped), the
+- Weekly: DAG task `hypothesis_engine` after `signals` and `screener` (also when
+  they skipped), the
   first run of the week from Sunday 00:07 UTC; later runs exit 99 (skipped). The periods
   are fixed, so a run evaluates only rules a new grammar version adds and re-runs gates 3-5
   over the whole family.
