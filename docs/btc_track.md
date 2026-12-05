@@ -105,8 +105,9 @@ Grammar `btc_v1`, pre-registered in this file before its first run (B4). Splits:
 2016-01 .. 2021-12, validation 2022-01 .. 2025-06, holdout 2025-07 .. (the main track's,
 unread), then forward. Thresholds are quantiles of discovery only. Gates 1-5 as the engine
 (BH within the family, placebo, Jaccard of fire days), gates 6-7 and the journal as
-`signals/candidates.py`. Telegram: a `BTC` block in the morning message; an intraday
-message only when a BTC candidate fires.
+`signals/candidates.py`. Goal (owner, 2026-12-05): signals for long and short positions.
+Telegram: a BTC message after every DAG run (every 3 hours): the state and which rules
+fire, long or short, labelled CANDIDATE / PAPER until their criteria are met.
 
 ## Stages
 
