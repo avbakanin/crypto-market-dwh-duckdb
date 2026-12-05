@@ -34,6 +34,7 @@ No tool accepts SQL; every query is fixed with bound parameters.
 | `monitor` | – | monitor subjects, alerts in force, most drifted features, forward-test results |
 | `dq` | – | export age, data as of, newest full build's check counts, checks of that build not passing, dataset coverage |
 | `symbol` | `symbol` (`BTC` or `BTCUSDT`), `days` (≤ 120) | the coin's recent days newest first, its candidate entries, forward decisions where it is the pick or the hedge |
+| `events` | `event_type` (FOMC, CPI, NFP, OPEX; default all), `last` (≤ 50) | the next 45 days; per type what followed for BTC and ETH (size against ordinary days, direction with the median's interval, survival of 5x/10x, surprise groups); the newest past events with outcome and reaction (`docs/events.md`) |
 
 Answers are JSON. A null is left out of a record (missing key = null); floats carry 6
 significant digits; returns and funding are fractions. Typical answer: 4–9 KB.
@@ -67,6 +68,6 @@ tool list does not cost tokens in every session):
 `tests/test_mcp_server.py`: every tool on a fixture export and fixture journals (newest
 day, given day, missing journals, rule matching, a table missing from an older export, a
 check gone from the project, a newer export picked up, a broken export refused, no file
-access from queries) and a smoke test through the SDK's in-memory client (six read-only
+access from queries) and a smoke test through the SDK's in-memory client (seven read-only
 tools, no SQL parameter, errors as tool errors). dbt: `mart_symbol_recent` unique on
 (decision_date, symbol) and a unit test of the 120-day window and the D-1 close.

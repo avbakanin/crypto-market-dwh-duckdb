@@ -92,6 +92,15 @@ vars:
   # 0.4-2.5 % by contract; 1 % is a middle) and the leverages reported.
   maintenance_margin_rate: 0.01
   leverage_levels: [3, 5, 10]
+  # Event calendar (docs/events.md): events from this day (hourly prices start 2020-01-01),
+  # expiries generated this many days ahead, the reaction measured on these contracts
+  # against this many ordinary weekdays per event, and the 2-year yield's move (bp) that
+  # counts as a surprise. events_as_of (unset = today) only pins "today" in unit tests.
+  events_start: '2020-01-01'
+  event_calendar_ahead_days: 120
+  event_symbols: [BTCUSDT, ETHUSDT]
+  event_baseline_days: 30
+  event_yield_move_bp: 5
   # Forward test (signals/, docs/forward_test.md): the signal log the daily step writes,
   # relative to the repo root (dbt runs from there), and the criteria to drop the paper
   # mark (the same numbers as signals/registry.py).

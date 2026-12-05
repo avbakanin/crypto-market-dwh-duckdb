@@ -456,3 +456,77 @@ unit_tests:
         - {decision_date: 2026-12-04, symbol: AAAUSDT, turnover_rank: 1, close_price: 10, ret_1d: 0.01, premium_1d: 0.0005, depth_1pct_usdt: 1000000}
         - {decision_date: 2026-12-04, symbol: BBBUSDT, turnover_rank: 2, close_price: null, ret_1d: null, premium_1d: null, depth_1pct_usdt: null}
         - {decision_date: 2026-08-07, symbol: AAAUSDT, turnover_rank: 3, close_price: 7, ret_1d: 0.02, premium_1d: null, depth_1pct_usdt: null}
+
+  - name: event_windows_measure_from_the_anchor_against_ordinary_weekdays
+    description: >
+      FOMC-2025-01-29 19:00: open 100 at the anchor, 80 a day before (pre +25 %); the
+      first hour closes at 125, the fourth at 150 (+25 %, +50 %), high 150 / low 75 over
+      4 hours (range 75 %); no 24th hour, so no 24-hour measures. Its one baseline skips
+      Tuesday 01-28 (another event's day) and the weekend: Monday 01-27 19:00. The other
+      event has no anchor hour: no window.
+    model: fct_market_event_windows
+    overrides:
+      vars:
+        event_symbols: [BTCUSDT]
+        event_baseline_days: 1
+    given:
+      - input: ref('fct_market_events')
+        rows:
+          - {event_id: FOMC-2025-01-29, event_time_utc: '2025-01-29 19:00:00+00'}
+          - {event_id: X-2025-01-28, event_time_utc: '2025-01-28 15:30:00+00'}
+      - input: ref('int_um__klines_1h')
+        rows:
+          - {symbol: BTCUSDT, open_time: '2025-01-28 19:00:00+00', open_price: 80, high_price: 80, low_price: 80, close_price: 80}
+          - {symbol: BTCUSDT, open_time: '2025-01-29 19:00:00+00', open_price: 100, high_price: 130, low_price: 75, close_price: 125}
+          - {symbol: BTCUSDT, open_time: '2025-01-29 20:00:00+00', open_price: 125, high_price: 140, low_price: 120, close_price: 130}
+          - {symbol: BTCUSDT, open_time: '2025-01-29 21:00:00+00', open_price: 130, high_price: 135, low_price: 110, close_price: 120}
+          - {symbol: BTCUSDT, open_time: '2025-01-29 22:00:00+00', open_price: 120, high_price: 150, low_price: 115, close_price: 150}
+          - {symbol: BTCUSDT, open_time: '2025-01-27 19:00:00+00', open_price: 64, high_price: 80, low_price: 64, close_price: 80}
+          - {symbol: ETHUSDT, open_time: '2025-01-29 19:00:00+00', open_price: 1, high_price: 1, low_price: 1, close_price: 1}
+    expect:
+      rows:
+        - {event_id: FOMC-2025-01-29, symbol: BTCUSDT, window_kind: event,
+           anchor_time: '2025-01-29 19:00:00+00', price_anchor: 100, ret_pre_24h: 0.25,
+           ret_1h: 0.25, ret_4h: 0.5, ret_24h: null, range_4h: 0.75, range_24h: null,
+           mae_long_24h: null}
+        - {event_id: FOMC-2025-01-29, symbol: BTCUSDT, window_kind: baseline,
+           anchor_time: '2025-01-27 19:00:00+00', price_anchor: 64, ret_pre_24h: null,
+           ret_1h: 0.25, ret_4h: null, ret_24h: null, range_4h: null, range_24h: null,
+           mae_long_24h: null}
+
+  - name: event_calendar_adds_expiries_and_outcome_texts
+    description: >
+      Expiries on the last Friday of each month at 08:00 UTC up to 120 days past "today"
+      (2025-01-05: through 2025-05-05, so May 30 is out), quarterly in March. Outcome texts
+      from the numbers; none before they are known; CPI without a year-ago month says so.
+    model: fct_market_events
+    overrides:
+      vars:
+        events_start: '2025-01-01'
+        events_as_of: '2025-01-05'
+        event_calendar_ahead_days: 120
+    given:
+      - input: ref('int_market__macro_events')
+        rows:
+          - {event_id: FOMC-2025-01-29, event_type: FOMC, rate_change_bp: 0, rate_upper_after: 4.5}
+          - {event_id: FOMC-2025-03-19, event_type: FOMC, rate_change_bp: -25, rate_upper_after: 4.25}
+          - {event_id: FOMC-2025-05-07, event_type: FOMC, rate_change_bp: 50, rate_upper_after: 4.75}
+          - {event_id: FOMC-2025-06-18, event_type: FOMC}
+          - {event_id: CPI-2025-01-15, event_type: CPI, ref_month: 2024-12-01, cpi_yoy: 0.0289, core_cpi_yoy: 0.0325}
+          - {event_id: CPI-2025-02-12, event_type: CPI, ref_month: 2025-01-01}
+          - {event_id: CPI-2025-03-12, event_type: CPI}
+          - {event_id: NFP-2025-01-10, event_type: NFP, payrolls_change_k: -92}
+    expect:
+      rows:
+        - {event_id: FOMC-2025-01-29, detail: null, outcome_text: 'hold 4.50%'}
+        - {event_id: FOMC-2025-03-19, detail: null, outcome_text: 'cut 25bp to 4.25%'}
+        - {event_id: FOMC-2025-05-07, detail: null, outcome_text: 'hike 50bp to 4.75%'}
+        - {event_id: FOMC-2025-06-18, detail: null, outcome_text: null}
+        - {event_id: CPI-2025-01-15, detail: null, outcome_text: 'CPI 2.9% y/y, core 3.2%'}
+        - {event_id: CPI-2025-02-12, detail: null, outcome_text: 'CPI y/y n/a'}
+        - {event_id: CPI-2025-03-12, detail: null, outcome_text: null}
+        - {event_id: NFP-2025-01-10, detail: null, outcome_text: 'payrolls -92k'}
+        - {event_id: OPEX-2025-01-31, detail: monthly, outcome_text: monthly}
+        - {event_id: OPEX-2025-02-28, detail: monthly, outcome_text: monthly}
+        - {event_id: OPEX-2025-03-28, detail: quarterly, outcome_text: quarterly}
+        - {event_id: OPEX-2025-04-25, detail: monthly, outcome_text: monthly}

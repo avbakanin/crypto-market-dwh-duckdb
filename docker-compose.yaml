@@ -40,6 +40,9 @@ x-project-env: &project-env
   DUCKDB_PATH: /opt/project/warehouse/crypto_dwh.duckdb
   LANDING_ZONE_DIR: /opt/project/data/raw
   PIPELINE_MODE: ${PIPELINE_MODE:?set PIPELINE_MODE in .env (follow or own)}
+  # The macro calendar's extract (ingestion/extract_events.py) fails without it; only an
+  # own pipeline extracts, so follow mode does not need it.
+  FRED_API_KEY: ${FRED_API_KEY:-}
 
 x-project-volumes: &project-volumes
   - ${LANDING_ZONE_DIR:-./data/raw}:/opt/project/data/raw:${LANDING_ZONE_ACCESS:-ro}

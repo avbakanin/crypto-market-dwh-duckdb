@@ -94,3 +94,32 @@ seeds:
           - accepted_values:
               arguments:
                 values: [rejected, holdout_not_confirmed, forward_test, confirmed]
+
+  - name: fomc_meetings
+    description: >
+      FOMC monetary policy decisions from 2020 (config/fomc_meetings.csv, from
+      federalreserve.gov/monetarypolicy/fomccalendars.htm and fomchistorical2020.htm): the
+      day and New York time of the statement - the last day of a scheduled meeting at
+      14:00, the 2020 emergency cuts at their own times. Notation votes are left out.
+      The Fed publishes a year's schedule a year ahead: add it when the calendar check
+      (dq_market_events_calendar_stale) warns.
+    config:
+      column_types:
+        announce_date: date
+        announce_time_et: varchar
+        kind: varchar
+        note: varchar
+    columns:
+      - name: announce_date
+        data_tests: [unique, not_null]
+      - name: announce_time_et
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['14:00', '10:00', '17:00']
+      - name: kind
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [scheduled, unscheduled]

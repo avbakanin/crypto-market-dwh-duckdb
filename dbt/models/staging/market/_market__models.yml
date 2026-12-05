@@ -42,7 +42,7 @@ models:
                 expression: ">= stablecoins_pegged_usd"
 
   - name: stg_market__fred_daily
-    description: FRED observations with a value (VIXCLS, DGS10, SP500), one row per (series, day).
+    description: FRED observations with a value (VIXCLS, DGS10, SP500, DGS2, DFEDTARU), one row per (series, day).
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -51,7 +51,8 @@ models:
           arguments:
             expression: >
               case series_id when 'VIXCLS' then value between 5 and 150
-              when 'DGS10' then value between -2 and 25 else value > 0 end
+              when 'DGS10' then value between -2 and 25 when 'DGS2' then value between -2 and 25
+              when 'DFEDTARU' then value between 0 and 25 else value > 0 end
           config:
             severity: warn
             store_failures_as: table
@@ -61,4 +62,44 @@ models:
         data_tests:
           - accepted_values:
               arguments:
-                values: [VIXCLS, DGS10, SP500]
+                values: [VIXCLS, DGS10, SP500, DGS2, DFEDTARU]
+
+  - name: stg_market__fred_vintages
+    description: >
+      ALFRED vintages of CPIAUCNS, CPILFENS and PAYEMS: the value of a month as published
+      from realtime_start on, one row per (series, month, realtime_start).
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [series_id, observation_month, realtime_start]
+    columns:
+      - name: series_id
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [CPIAUCNS, CPILFENS, PAYEMS]
+      - name: value
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 100
+              config:
+                severity: warn
+                store_failures_as: table
+                alias: dq_fred_vintages_insane
+
+  - name: stg_market__fred_release_dates
+    description: >
+      The release schedule of CPI and NFP as of the newest snapshot, past and scheduled
+      dates (some are not releases of a new month: int_market__macro_events).
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [release, release_date]
+    columns:
+      - name: release
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [CPI, NFP]

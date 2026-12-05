@@ -33,6 +33,8 @@ def test_datasets_are_loaded_klines_first() -> None:
         "deribit_dvol_1d",
         "defillama_stablecoins_1d",
         "fred_daily",
+        "fred_vintages",
+        "fred_release_dates",
     ]
 
 
@@ -79,4 +81,6 @@ def test_landing_zones_keep_their_directories() -> None:
         "deribit_dvol_1d": "deribit_dvol_1d",
         "defillama_stablecoins_1d": "defillama_stablecoins_1d",
         "fred_daily": "fred_daily",
+        "fred_vintages": "fred_vintages",
+        "fred_release_dates": "fred_release_dates",
     }

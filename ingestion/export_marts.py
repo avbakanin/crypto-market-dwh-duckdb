@@ -93,6 +93,21 @@ EXPORTS = (
     MartExport("mart_monitor_alerts", "marts.mart_monitor_alerts", "alert_key"),
     # The last 120 decision days of the members, for the MCP server (mcp_server/).
     MartExport("mart_symbol_recent", "marts.mart_symbol_recent", "decision_date, symbol"),
+    # The event calendar and the price reaction to it (docs/events.md).
+    MartExport("fct_market_events", "marts.fct_market_events", "event_time_utc, event_id"),
+    MartExport(
+        "fct_market_event_windows",
+        "marts.fct_market_event_windows",
+        "event_id, symbol, window_kind, anchor_time",
+    ),
+    MartExport(
+        "fct_market_event_path", "marts.fct_market_event_path", "event_id, symbol, offset_hours"
+    ),
+    MartExport(
+        "mart_market_event_summary",
+        "marts.mart_market_event_summary",
+        "event_type, grouping, group_value, symbol",
+    ),
 )
 
 INTEGER_TYPES = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})

@@ -40,7 +40,7 @@ def test_page_shows_the_export_and_every_tab(
     assert EXPORT_ID in text
     assert not app.warning  # fresh export
     labels = ["Pumps", "Profile ±24 h", "Data quality", "Signals (paper test)", "Candidates"]
-    labels.append("Monitor")
+    labels += ["Monitor", "Events"]
     assert [t.label for t in app.tabs] == labels
     assert app.metric[0].label == "Events" and app.metric[0].value == "4"
     assert "Checks that need a look" in [s.value for s in app.subheader]
@@ -227,3 +227,46 @@ def test_signals_tab_of_an_export_before_the_forward_test(
     write_mart_export(tmp_path, exported_at=datetime.now(UTC))
     app = run_app(tmp_path, monkeypatch)
     assert "This export has no forward-test tables yet." in [i.value for i in app.info]
+
+
+def test_events_tab_shows_the_calendar_summary_path_and_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    rows = make_mart_rows()
+    rows["fct_market_events"] = [
+        {"event_id": "FOMC-past", "event_type": "FOMC", "event_time_utc": now - timedelta(30),
+         "outcome_text": "cut 25bp to 3.75%", "dgs2_change_bp": -7, "yield_group": "yields_down",
+         "decision_group": "cut"},
+        {"event_id": "CPI-next", "event_type": "CPI", "event_time_utc": now + timedelta(3)},
+    ]  # fmt: skip
+    rows["fct_market_event_windows"] = [
+        {"event_id": "FOMC-past", "symbol": "BTCUSDT", "window_kind": "event", "ret_24h": -0.02}
+    ]
+    rows["fct_market_event_path"] = [
+        {"event_id": "FOMC-past", "symbol": "BTCUSDT", "offset_hours": h, "ret_from_anchor": r}
+        for h, r in ((-1, 0.01), (0, 0.0), (1, -0.01))
+    ]
+    rows["mart_market_event_summary"] = [
+        {"event_type": "FOMC", "grouping": g, "group_value": v, "symbol": "BTCUSDT",
+         "n_events": 56, "ratio_abs_ret_4h": 2.5, "ret_24h": -0.001}
+        for g, v in (("all", "all"), ("yields", "yields_down"), ("decision", "cut"))
+    ]  # fmt: skip
+    write_mart_export(tmp_path, rows=rows, exported_at=now)
+    app = run_app(tmp_path, monkeypatch)
+    frames = [d.value for d in app.dataframe]
+    upcoming = next(f for f in frames if "event_type" in f.columns and "detail" in f.columns)
+    assert upcoming["event_type"].tolist() == ["US CPI"]
+    summary = next(f for f in frames if "ratio_abs_ret_4h" in f.columns)
+    assert summary["group_value"].tolist() == ["all events"]  # split by "all" first
+    history = next(f for f in frames if "outcome_text" in f.columns)
+    assert history["outcome_text"].tolist() == ["cut 25bp to 3.75%"]
+    assert history["ret_24h"].tolist() == [-0.02]
+
+
+def test_events_tab_of_an_export_before_the_calendar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_mart_export(tmp_path, exported_at=datetime.now(UTC))
+    app = run_app(tmp_path, monkeypatch)
+    assert "This export has no event tables yet." in [i.value for i in app.info]

@@ -39,6 +39,22 @@ models:
                 store_failures_as: table
                 alias: dq_regime_stablecoins_missing
 
+  - name: int_market__macro_events
+    description: >
+      US macro events from 2020 with their outcomes: FOMC decisions (seed fomc_meetings),
+      CPI and NFP releases (first vintage of a new month; scheduled dates of the newest
+      schedule after the last release). The SQL header defines each outcome.
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: event_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [FOMC, CPI, NFP]
+      - name: event_time_utc
+        data_tests: [not_null]
+
 unit_tests:
   - name: regime_reads_only_what_the_run_has
     description: >
@@ -90,3 +106,80 @@ unit_tests:
           dgs10: 5.0
           dgs10_chg_30d: null
           btc_rv_30d: 0.03
+
+  - name: macro_events_from_vintages_schedule_and_seed
+    description: >
+      CPI and NFP releases are the first vintages of new months (2024-01's year-old release
+      is before events_start; the 2025-02-07 CPI date of the schedule has no new month and
+      is not one). Payrolls change uses both months as the release published them (2024-12
+      revised to 950 on 2025-02-07). Scheduled: dates after the last release, except one 3+
+      days past without a new month (2025-02-20). New York time per date: EST 13:30 UTC,
+      EDT from 2025-03-09 12:30. FOMC: the target changes the day after (2025-03-16); the
+      2y yield moved +10 bp (yields_up) on 2025-01-29, -4 bp (flat) on 2025-02-12.
+    model: int_market__macro_events
+    overrides:
+      vars:
+        events_start: '2025-01-01'
+        events_as_of: '2025-03-01'
+        event_yield_move_bp: 5
+    given:
+      - input: ref('stg_market__fred_vintages')
+        rows:
+          - {series_id: CPIAUCNS, observation_month: 2024-01-01, realtime_start: 2024-02-13, value: 200}
+          - {series_id: CPIAUCNS, observation_month: 2025-01-01, realtime_start: 2025-02-12, value: 250}
+          - {series_id: CPILFENS, observation_month: 2024-01-01, realtime_start: 2024-02-13, value: 300}
+          - {series_id: CPILFENS, observation_month: 2025-01-01, realtime_start: 2025-02-12, value: 375}
+          - {series_id: PAYEMS, observation_month: 2024-12-01, realtime_start: 2025-01-10, value: 900}
+          - {series_id: PAYEMS, observation_month: 2024-12-01, realtime_start: 2025-02-07, value: 950}
+          - {series_id: PAYEMS, observation_month: 2025-01-01, realtime_start: 2025-02-07, value: 1000}
+          - {series_id: PAYEMS, observation_month: 2025-01-01, realtime_start: 2025-03-07, value: 1100}
+          - {series_id: PAYEMS, observation_month: 2025-02-01, realtime_start: 2025-03-07, value: 1200}
+      - input: ref('stg_market__fred_release_dates')
+        rows:
+          - {release: CPI, release_date: 2025-02-07}
+          - {release: CPI, release_date: 2025-02-12}
+          - {release: CPI, release_date: 2025-02-20}
+          - {release: CPI, release_date: 2025-03-12}
+          - {release: NFP, release_date: 2025-04-04}
+      - input: ref('fomc_meetings')
+        rows:
+          - {announce_date: 2024-12-18, announce_time_et: '14:00', kind: scheduled}
+          - {announce_date: 2025-01-29, announce_time_et: '14:00', kind: scheduled}
+          - {announce_date: 2025-03-15, announce_time_et: '17:00', kind: unscheduled}
+      - input: ref('stg_market__fred_daily')
+        rows:
+          - {series_id: DFEDTARU, observation_date: 2025-01-28, value: 4.5}
+          - {series_id: DFEDTARU, observation_date: 2025-01-29, value: 4.5}
+          - {series_id: DFEDTARU, observation_date: 2025-01-30, value: 4.5}
+          - {series_id: DFEDTARU, observation_date: 2025-03-14, value: 4.5}
+          - {series_id: DFEDTARU, observation_date: 2025-03-16, value: 4.25}
+          - {series_id: DGS2, observation_date: 2025-01-28, value: 4.2}
+          - {series_id: DGS2, observation_date: 2025-01-29, value: 4.3}
+          - {series_id: DGS2, observation_date: 2025-02-11, value: 4.0}
+          - {series_id: DGS2, observation_date: 2025-02-12, value: 3.96}
+    expect:
+      rows:
+        - {event_id: CPI-2025-02-12, event_time_utc: '2025-02-12 13:30:00+00', ref_month: 2025-01-01,
+           rate_change_bp: null, decision_group: null, cpi_yoy: 0.25, core_cpi_yoy: 0.25,
+           payrolls_change_k: null, dgs2_change_bp: -4, yield_group: flat}
+        - {event_id: CPI-2025-03-12, event_time_utc: '2025-03-12 12:30:00+00', ref_month: null,
+           rate_change_bp: null, decision_group: null, cpi_yoy: null, core_cpi_yoy: null,
+           payrolls_change_k: null, dgs2_change_bp: null, yield_group: null}
+        - {event_id: NFP-2025-01-10, event_time_utc: '2025-01-10 13:30:00+00', ref_month: 2024-12-01,
+           rate_change_bp: null, decision_group: null, cpi_yoy: null, core_cpi_yoy: null,
+           payrolls_change_k: null, dgs2_change_bp: null, yield_group: null}
+        - {event_id: NFP-2025-02-07, event_time_utc: '2025-02-07 13:30:00+00', ref_month: 2025-01-01,
+           rate_change_bp: null, decision_group: null, cpi_yoy: null, core_cpi_yoy: null,
+           payrolls_change_k: 50, dgs2_change_bp: null, yield_group: null}
+        - {event_id: NFP-2025-03-07, event_time_utc: '2025-03-07 13:30:00+00', ref_month: 2025-02-01,
+           rate_change_bp: null, decision_group: null, cpi_yoy: null, core_cpi_yoy: null,
+           payrolls_change_k: 100, dgs2_change_bp: null, yield_group: null}
+        - {event_id: NFP-2025-04-04, event_time_utc: '2025-04-04 12:30:00+00', ref_month: null,
+           rate_change_bp: null, decision_group: null, cpi_yoy: null, core_cpi_yoy: null,
+           payrolls_change_k: null, dgs2_change_bp: null, yield_group: null}
+        - {event_id: FOMC-2025-01-29, event_time_utc: '2025-01-29 19:00:00+00', ref_month: null,
+           rate_change_bp: 0, decision_group: hold, cpi_yoy: null, core_cpi_yoy: null,
+           payrolls_change_k: null, dgs2_change_bp: 10, yield_group: yields_up}
+        - {event_id: FOMC-2025-03-15, event_time_utc: '2025-03-15 21:00:00+00', ref_month: null,
+           rate_change_bp: -25, decision_group: cut, cpi_yoy: null, core_cpi_yoy: null,
+           payrolls_change_k: null, dgs2_change_bp: null, yield_group: null}

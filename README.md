@@ -79,6 +79,11 @@ Funding cold (shorts pay):
   (forward evidence: P(edge > 0) ≥ 0.95 both with the history and on the forward record
   alone) and the owner's confirmation. Every rule ever tried is counted in a
   hypothesis ledger.
+- **Event calendar** ([docs/events.md](docs/events.md)): FOMC decisions, CPI and payrolls
+  releases (FRED/ALFRED first vintages, so the outcome is what the release said) and
+  Deribit expiries since 2020, with BTC/ETH reactions against ordinary weekdays. On event
+  days the morning message says how much bigger the move usually is (FOMC ×2.5 in 4 hours)
+  and whether a 10x position survived it; context, not a signal.
 
 | Gate | Rules |
 |---|---|

@@ -106,6 +106,24 @@ def mart_rows() -> dict[str, list[dict[str, Any]]]:
         for day in ("2026-12-01", "2026-12-02", "2026-12-03")
         for sym, rank in (("AAAUSDT", 5), ("BTCUSDT", 1))
     ]
+    now = datetime.now(UTC)
+    rows["fct_market_events"] = [
+        {"event_id": f"FOMC-{k}", "event_type": "FOMC",
+         "event_time_utc": now - timedelta(30 * k), "outcome_text": f"hold {k}"}
+        for k in (1, 2, 3)
+    ] + [
+        {"event_id": "CPI-next", "event_type": "CPI", "event_time_utc": now + timedelta(2)}
+    ]  # fmt: skip
+    rows["fct_market_event_windows"] = [
+        {"event_id": "FOMC-1", "symbol": s, "window_kind": "event", "ret_24h": r}
+        for s, r in (("BTCUSDT", -0.02), ("ETHUSDT", -0.03))
+    ]
+    rows["fct_market_event_path"] = []
+    rows["mart_market_event_summary"] = [
+        {"event_type": "FOMC", "grouping": g, "group_value": v, "symbol": "BTCUSDT",
+         "n_events": 56, "ratio_abs_ret_4h": 2.5}
+        for g, v in (("yields", "yields_up"), ("all", "all"))
+    ]  # fmt: skip
     return rows
 
 
@@ -383,10 +401,11 @@ def test_smoke_through_an_in_memory_client(store: Store) -> None:
 
     result = anyio.run(run)
     tools = {t.name: t for t in result["tools"]}
-    assert set(tools) == {"today", "candidates", "rule", "monitor", "dq", "symbol"}
+    assert set(tools) == {"today", "candidates", "rule", "monitor", "dq", "symbol", "events"}
     assert all(t.annotations and t.annotations.read_only_hint for t in tools.values())
     params = {p for t in tools.values() for p in t.input_schema.get("properties", {})}
-    assert params == {"date", "rule", "entries", "symbol", "days"}  # no SQL anywhere
+    # no SQL anywhere; event_type is checked against a fixed list
+    assert params == {"date", "rule", "entries", "symbol", "days", "event_type", "last"}
     today = result["today"]
     assert not today.is_error
     assert json.loads(today.content[0].text)["date"] == "2026-12-03"
@@ -394,3 +413,31 @@ def test_smoke_through_an_in_memory_client(store: Store) -> None:
     assert not sym.is_error and len(json.loads(sym.content[0].text)["days"]) == 1
     bad = result["bad"]
     assert bad.is_error and "ZZZUSDT was not a top-100 member" in bad.content[0].text
+
+
+def test_events_lists_upcoming_summary_and_newest_past_events(store: Store) -> None:
+    answer = data.events(store, "fomc", last=2)
+    assert [e["event_type"] for e in answer["upcoming"]] == ["CPI"]
+    fomc = answer["types"]["FOMC"]
+    assert set(answer["types"]) == {"FOMC"}
+    assert [r["grouping"] for r in fomc["summary"]] == ["all", "yields"]
+    assert [r["outcome_text"] for r in fomc["recent"]] == ["hold 1", "hold 2"]
+    assert fomc["recent"][0]["btc_ret_24h"] == -0.02 and fomc["recent"][0]["eth_ret_24h"] == -0.03
+    assert set(data.events(store)["types"]) == {"FOMC", "CPI", "NFP", "OPEX"}
+    with pytest.raises(StoreError, match="Unknown event type 'XYZ'"):
+        data.events(store, "xyz")
+
+
+def test_events_without_the_tables_says_so(root: Path) -> None:
+    rows = mart_rows()
+    for table in (
+        "fct_market_events",
+        "fct_market_event_windows",
+        "fct_market_event_path",
+        "mart_market_event_summary",
+    ):
+        del rows[table]
+    write_mart_export(root / "data" / "marts", export_id="20261204T120000Z", rows=rows,
+                      exported_at=datetime.now(UTC))  # fmt: skip
+    with pytest.raises(StoreError, match="event tables are not in export 20261204T120000Z"):
+        data.events(Store(root))

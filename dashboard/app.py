@@ -706,6 +706,111 @@ def monitor_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     show_table(drift, hide_index=True, column_config={"out_share": percent})
 
 
+GROUP_LABELS = {
+    "all": "all events",
+    "yields_up": "2y yield up ≥5 bp",
+    "yields_down": "2y yield down ≥5 bp",
+    "flat": "2y yield flat",
+    "hike": "hike",
+    "cut": "cut",
+    "hold": "hold",
+    "quarterly": "quarterly",
+    "monthly": "monthly",
+}
+EVENT_NAMES = {
+    "FOMC": "FOMC rate decision",
+    "CPI": "US CPI",
+    "NFP": "US payrolls (NFP)",
+    "OPEX": "Deribit option expiry",
+}
+
+
+def events_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
+    st.caption(
+        "US macro events (FOMC, CPI, NFP) and Deribit option expiries since 2020 with what "
+        "followed them (docs/events.md). Size of the move against the same hours of 30 "
+        "ordinary weekdays before each event; direction with the median's 95 % interval "
+        "(from 10 events); survival of a 10x position over 24 hours. Surprise = the 2-year "
+        "yield's move over the release day (no consensus forecast is free). Context, not a "
+        "signal: few events, and the windows of an 08:30 release open 30 minutes before it."
+    )
+    if not data.has_events(snapshot):
+        st.info("This export has no event tables yet.")
+        return
+    now = datetime.now(UTC)
+    st.subheader("Next 45 days")
+    upcoming = data.upcoming_events(con, now)
+    upcoming["event_type"] = upcoming["event_type"].map(lambda k: EVENT_NAMES.get(k, k))
+    show_table(upcoming, hide_index=True, column_config={"event_time_utc": moment("UTC")})
+
+    left, middle, right = st.columns(3)
+    kind = left.selectbox("Event", data.EVENT_TYPES, format_func=lambda k: EVENT_NAMES[k])
+    symbol = middle.radio("Contract", data.EVENT_SYMBOLS, horizontal=True)
+    grouping = right.selectbox("Split by", data.EVENT_GROUPINGS[kind])
+
+    percent = st.column_config.NumberColumn(format="percent")
+    ratio = st.column_config.NumberColumn(format="%.1f×")
+    summary = data.event_summary(con, kind, symbol)
+    summary = summary.loc[summary["grouping"].isin(["all", grouping])]
+    summary["group_value"] = summary["group_value"].map(lambda g: GROUP_LABELS.get(g, g))
+    st.subheader("What usually happened")
+    shown = [
+        "group_value", "n_events", "ratio_abs_ret_4h", "abs_ret_4h", "base_abs_ret_4h",
+        "ratio_abs_ret_24h", "up_share_24h", "ret_24h", "ret_24h_low", "ret_24h_high",
+        "ret_pre_24h", "survive_long_10x", "base_survive_long_10x", "survive_short_10x",
+        "base_survive_short_10x",
+    ]  # fmt: skip
+    config = {c: percent for c in shown if c not in ("group_value", "n_events")}
+    config |= {"ratio_abs_ret_4h": ratio, "ratio_abs_ret_24h": ratio}
+    show_table(summary[shown], hide_index=True, column_config=config)
+
+    path = data.event_path(con, kind, symbol, grouping)
+    if not path.empty:
+        path_chart(path)
+
+    st.subheader("History")
+    history = data.event_history(con, kind, symbol, now)
+    show_table(
+        history,
+        hide_index=True,
+        column_config={"event_time_utc": moment("UTC")}
+        | {c: percent for c in ("ret_pre_24h", "ret_1h", "ret_4h", "ret_24h", "ret_72h",
+                                "range_24h")},
+    )  # fmt: skip
+
+
+def path_chart(path: pd.DataFrame) -> None:
+    """Median path from the anchor, one line per group."""
+    path = path.assign(
+        median=path["median_ret"] * 100,
+        group=path["group_value"].map(lambda g: GROUP_LABELS.get(g, g)),
+    )
+    x = alt.X(
+        "offset_hours:Q", title="Hours from the event's hour", scale=alt.Scale(domain=[-24, 72])
+    )
+    rules = (
+        alt.Chart(pd.DataFrame({"offset_hours": [0]}))
+        .mark_rule(color=CONTROL_COLOR, strokeDash=[2, 2])
+        .encode(x=x)
+    )
+    lines = (
+        alt.Chart(path)
+        .mark_line(strokeWidth=2)
+        .encode(
+            x=x,
+            y=alt.Y("median:Q", title="Median price vs the event hour's open, %"),
+            color=alt.Color("group:N", title=None, legend=alt.Legend(orient="top")),
+            tooltip=[
+                alt.Tooltip("group:N", title="Group"),
+                alt.Tooltip("offset_hours:Q", title="Hour"),
+                alt.Tooltip("median:Q", title="%", format=".2f"),
+                alt.Tooltip("events:Q", title="Events"),
+            ],
+        )
+    )
+    st.altair_chart((rules + lines).properties(height=280), width="stretch")
+
+
 def main() -> None:
     st.set_page_config(page_title="Crypto market signals", page_icon="📈", layout="wide")
     try:
@@ -726,7 +831,7 @@ def main() -> None:
         st.stop()
     try:
         header(con, snapshot)
-        pumps, profile, quality, signals, engine, watch = st.tabs(
+        pumps, profile, quality, signals, engine, watch, calendar = st.tabs(
             [
                 "Pumps",
                 "Profile ±24 h",
@@ -734,6 +839,7 @@ def main() -> None:
                 "Signals (paper test)",
                 "Candidates",
                 "Monitor",
+                "Events",
             ]
         )
         with pumps:
@@ -748,6 +854,8 @@ def main() -> None:
             candidates_tab(con, snapshot)
         with watch:
             monitor_tab(con, snapshot)
+        with calendar:
+            events_tab(con, snapshot)
     finally:
         con.close()
 

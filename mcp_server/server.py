@@ -1,4 +1,4 @@
-"""The MCP server: six read-only tools over mcp_server.data (docs/mcp.md).
+"""The MCP server: seven read-only tools over mcp_server.data (docs/mcp.md).
 
 Local stdio only (Claude Desktop starts it: python -m mcp_server). A StoreError becomes
 a tool error with its message; nothing here writes a file or opens the warehouse.
@@ -22,7 +22,8 @@ the forward test is PAPER TEST, the hypothesis engine's rules are CANDIDATE, the
 screener is CONTEXT. Say so when you relay them. Data comes from the newest mart export
 (every 3 hours; `export.stale` = older than 4 hours) and the morning journals. A missing
 key in a record means null. Returns and funding are fractions (0.05 = 5 %).
-Start with `today`; `dq` for freshness; `symbol` for one coin; `rule` for one candidate.
+Start with `today`; `dq` for freshness; `symbol` for one coin; `rule` for one candidate;
+`events` for the macro calendar (FOMC, CPI, NFP, option expiries) and what followed it.
 """
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=False)
@@ -78,5 +79,15 @@ def build_server(store: Store | None = None) -> MCPServer:
         funding, open interest, long/short, premium, book depth - plus its candidate
         entries and forward-test decisions."""
         return answer(data.symbol, store, symbol, days)
+
+    @server.tool(annotations=READ_ONLY)
+    def events(event_type: str | None = None, last: int = 10) -> dict[str, Any]:
+        """The event calendar: US macro events (FOMC, CPI, NFP) and Deribit option expiries
+        (OPEX). The next 45 days; per type (or only `event_type`) what usually followed for
+        BTC and ETH - size of the move against ordinary days, direction with the median's
+        interval, survival of 5x/10x positions, split by the 2-year yield's surprise, the
+        FOMC decision, the expiry's size - and the `last` past events (max 50) with their
+        outcome and reaction. Context, not a signal."""
+        return answer(data.events, store, event_type, last)
 
     return server

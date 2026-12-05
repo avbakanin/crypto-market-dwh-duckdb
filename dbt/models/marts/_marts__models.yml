@@ -481,3 +481,81 @@ models:
         data_tests: [not_null]
       - name: turnover_rank
         data_tests: [not_null]
+
+  - name: fct_market_events
+    description: >
+      The event calendar (docs/events.md): FOMC decisions, CPI and NFP releases with their
+      outcomes (int_market__macro_events) and Deribit's monthly option expiries (OPEX,
+      the last Friday at 08:00 UTC; detail quarterly / monthly), past and scheduled.
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            # 08:30 New York is 12:30 UTC in summer, 13:30 in winter; a scheduled FOMC
+            # statement (14:00) 18:00 or 19:00.
+            expression: >
+              case
+                when event_type in ('CPI', 'NFP')
+                  then strftime(event_time_utc at time zone 'UTC', '%H:%M') in ('12:30', '13:30')
+                when event_type = 'FOMC' and detail = 'scheduled'
+                  then strftime(event_time_utc at time zone 'UTC', '%H:%M') in ('18:00', '19:00')
+                when event_type = 'OPEX'
+                  then isodow(event_date) = 5
+                    and strftime(event_time_utc at time zone 'UTC', '%H:%M') = '08:00'
+                else true
+              end
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: event_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [FOMC, CPI, NFP, OPEX]
+      - name: event_time_utc
+        data_tests: [not_null]
+
+  - name: fct_market_event_windows
+    description: >
+      Price reaction per (event, symbol): the event's window and the baseline windows at
+      the same UTC hour on the nearest ordinary weekdays (returns 1/4/24/72 h, ranges,
+      24-hour MAE of a long and a short). The SQL header defines each measure.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [event_id, symbol, window_kind, anchor_time]
+    columns:
+      - name: event_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_market_events')
+                field: event_id
+      - name: window_kind
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [event, baseline]
+      - name: price_anchor
+        data_tests: [not_null]
+
+  - name: fct_market_event_path
+    description: >
+      The price path from 24 hours before to 72 hours after each event's anchor, per
+      symbol: the return from the anchor's open to the open of each hour.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [event_id, symbol, offset_hours]
+
+  - name: mart_market_event_summary
+    description: >
+      What usually happens around an event type, per (event type, grouping, group,
+      symbol): size of the move against ordinary days, direction with the median's 95 %
+      interval (from 10 events), survival of 3x/5x/10x positions over 24 hours. Read by
+      the morning message, the dashboard's Events tab and the MCP server's `events` tool.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [event_type, grouping, group_value, symbol]

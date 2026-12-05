@@ -243,6 +243,50 @@ OPTIONAL_COLUMNS: dict[str, frozenset[str]] = {
         }
     ),  # fmt: skip
     "mart_monitor_alerts": frozenset({"as_of", "alert_kind", "alert_text", "is_event"}),
+    # The event calendar (docs/events.md), exported since 2026-12-05.
+    "fct_market_events": frozenset(
+        {
+            "event_id",
+            "event_type",
+            "event_time_utc",
+            "detail",
+            "outcome_text",
+            "dgs2_change_bp",
+            "decision_group",
+            "yield_group",
+        }
+    ),
+    "fct_market_event_windows": frozenset(
+        {
+            "event_id",
+            "symbol",
+            "window_kind",
+            "ret_pre_24h",
+            "ret_1h",
+            "ret_4h",
+            "ret_24h",
+            "ret_72h",
+            "range_24h",
+        }
+    ),
+    "fct_market_event_path": frozenset({"event_id", "symbol", "offset_hours", "ret_from_anchor"}),
+    "mart_market_event_summary": frozenset(
+        {
+            "event_type",
+            "grouping",
+            "group_value",
+            "symbol",
+            "n_events",
+            "ratio_abs_ret_4h",
+            "ratio_abs_ret_24h",
+            "up_share_24h",
+            "ret_24h",
+            "ret_24h_low",
+            "ret_24h_high",
+            "survive_long_10x",
+            "base_survive_long_10x",
+        }
+    ),
 }
 FUNNEL = "mart_hypothesis_funnel"
 CANDIDATE_STATUS = "mart_candidate_status"
@@ -252,6 +296,27 @@ MONITOR_SUBJECTS = "mart_monitor_subjects"
 MONITOR_DRIFT = "mart_monitor_drift"
 MONITOR_ALERTS = "mart_monitor_alerts"
 SIGNAL_LOG = "fct_signal_log"
+EVENTS = "fct_market_events"
+EVENT_WINDOWS = "fct_market_event_windows"
+EVENT_PATH = "fct_market_event_path"
+EVENT_SUMMARY = "mart_market_event_summary"
+EVENT_TABLES = (EVENTS, EVENT_WINDOWS, EVENT_PATH, EVENT_SUMMARY)
+EVENT_TYPES = ("FOMC", "CPI", "NFP", "OPEX")
+EVENT_SYMBOLS = ("BTCUSDT", "ETHUSDT")
+# The groupings of mart_market_event_summary per type, and the column of fct_market_events
+# each splits by. Fixed names: they go into SQL as they are.
+EVENT_GROUPINGS: dict[str, tuple[str, ...]] = {
+    "FOMC": ("all", "yields", "decision"),
+    "CPI": ("all", "yields"),
+    "NFP": ("all", "yields"),
+    "OPEX": ("all", "detail"),
+}
+GROUP_COLUMNS = {
+    "all": "'all'",
+    "yields": "yield_group",
+    "decision": "decision_group",
+    "detail": "detail",
+}
 SIGNAL_PERFORMANCE = "mart_signal_performance"
 COVERAGE = "dq_data_coverage"
 UM_COVERAGE = "dq_um_data_coverage"
@@ -954,4 +1019,74 @@ def monitor_alerts(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> pd.Dat
         con,
         f"SELECT as_of, alert_kind, alert_text, is_event FROM {MONITOR_ALERTS} "
         "ORDER BY alert_kind, alert_text",
+    )
+
+
+# --- events --------------------------------------------------------------------------------
+
+
+def has_events(snapshot: Snapshot) -> bool:
+    return all(table in snapshot.tables for table in EVENT_TABLES)
+
+
+def upcoming_events(con: duckdb.DuckDBPyConnection, now: datetime, days: int = 45) -> pd.DataFrame:
+    """Events from now on, `days` ahead."""
+    return frame(
+        con,
+        f"""
+        SELECT event_time_utc, event_type, detail FROM {EVENTS}
+        WHERE event_time_utc >= ? AND event_time_utc < ? ORDER BY event_time_utc
+        """,
+        [now, now + timedelta(days=days)],
+    )
+
+
+def event_summary(con: duckdb.DuckDBPyConnection, event_type: str, symbol: str) -> pd.DataFrame:
+    """The summary rows of a type and symbol: all first, then each grouping's groups."""
+    return frame(
+        con,
+        f"""
+        SELECT * EXCLUDE (event_type, symbol) FROM {EVENT_SUMMARY}
+        WHERE event_type = ? AND symbol = ?
+        ORDER BY grouping <> 'all', grouping, group_value
+        """,
+        [event_type, symbol],
+    )
+
+
+def event_history(
+    con: duckdb.DuckDBPyConnection, event_type: str, symbol: str, now: datetime
+) -> pd.DataFrame:
+    """Past events of a type, newest first, with the outcome and the symbol's reaction."""
+    return frame(
+        con,
+        f"""
+        SELECT e.event_time_utc, e.detail, e.outcome_text, e.dgs2_change_bp, w.ret_pre_24h,
+               w.ret_1h, w.ret_4h, w.ret_24h, w.ret_72h, w.range_24h
+        FROM {EVENTS} AS e
+        LEFT JOIN {EVENT_WINDOWS} AS w
+            ON w.event_id = e.event_id AND w.symbol = ? AND w.window_kind = 'event'
+        WHERE e.event_type = ? AND e.event_time_utc < ?
+        ORDER BY e.event_time_utc DESC
+        """,
+        [symbol, event_type, now],
+    )
+
+
+def event_path(
+    con: duckdb.DuckDBPyConnection, event_type: str, symbol: str, grouping: str
+) -> pd.DataFrame:
+    """Median path from the anchor per group and hour offset, with the events behind it."""
+    column = GROUP_COLUMNS[grouping]  # KeyError for an unknown grouping: never into SQL
+    return frame(
+        con,
+        f"""
+        SELECT {column} AS group_value, p.offset_hours,
+               median(p.ret_from_anchor) AS median_ret, count(*) AS events
+        FROM {EVENT_PATH} AS p
+        INNER JOIN {EVENTS} AS e ON e.event_id = p.event_id
+        WHERE e.event_type = ? AND p.symbol = ? AND {column} IS NOT NULL
+        GROUP BY ALL ORDER BY group_value, p.offset_hours
+        """,
+        [event_type, symbol],
     )

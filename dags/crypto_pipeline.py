@@ -75,7 +75,16 @@ SCHEDULES = {FOLLOW: "37 */3 * * *", OWN: "7 */3 * * *"}
 SKIPPED = 99  # BashOperator's default skip_on_exit_code
 # The whitelist's four, then the USD-M universe: data.binance.vision history (a day is
 # published the morning after) and the API tail of the universe's members.
-EXTRACTS = ("klines", "funding", "open_interest", "long_short", "archive", "um_api", "market")
+EXTRACTS = (
+    "klines",
+    "funding",
+    "open_interest",
+    "long_short",
+    "archive",
+    "um_api",
+    "market",
+    "events",
+)
 
 MODE = os.environ.get("PIPELINE_MODE", "")
 if MODE not in SCHEDULES:

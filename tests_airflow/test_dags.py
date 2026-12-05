@@ -91,6 +91,7 @@ EXTRACTS = {
     "extract_archive",
     "extract_um_api",
     "extract_market",
+    "extract_events",
 }
 LOAD_AND_AFTER = {
     "load_raw",

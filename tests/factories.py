@@ -494,6 +494,65 @@ MART_SCHEMAS: dict[str, pa.Schema] = {
             ("premium_1d", pa.float64()),
         ]
     ),
+    "fct_market_events": pa.schema(
+        [
+            ("event_id", pa.string()),
+            ("event_type", pa.string()),
+            ("event_time_utc", pa.timestamp("us", tz="UTC")),
+            ("detail", pa.string()),
+            ("outcome_text", pa.string()),
+            ("dgs2_change_bp", pa.int32()),
+            ("decision_group", pa.string()),
+            ("yield_group", pa.string()),
+        ]
+    ),
+    "fct_market_event_windows": pa.schema(
+        [("event_id", pa.string()), ("symbol", pa.string()), ("window_kind", pa.string())]
+        + [
+            (c, pa.float64())
+            for c in ("ret_pre_24h", "ret_1h", "ret_4h", "ret_24h", "ret_72h", "range_24h")
+        ]
+    ),
+    "fct_market_event_path": pa.schema(
+        [
+            ("event_id", pa.string()),
+            ("symbol", pa.string()),
+            ("offset_hours", pa.int64()),
+            ("ret_from_anchor", pa.float64()),
+        ]
+    ),
+    "mart_market_event_summary": pa.schema(
+        [
+            ("event_type", pa.string()),
+            ("grouping", pa.string()),
+            ("group_value", pa.string()),
+            ("symbol", pa.string()),
+            ("n_events", pa.int64()),
+        ]
+        + [
+            (c, pa.float64())
+            for c in (
+                "abs_ret_4h",
+                "base_abs_ret_4h",
+                "ratio_abs_ret_4h",
+                "abs_ret_24h",
+                "base_abs_ret_24h",
+                "ratio_abs_ret_24h",
+                "up_share_24h",
+                "ret_24h",
+                "ret_24h_low",
+                "ret_24h_high",
+                "ret_pre_24h",
+                "ret_72h",
+                "survive_long_5x",
+                "survive_short_5x",
+                "survive_long_10x",
+                "base_survive_long_10x",
+                "survive_short_10x",
+                "base_survive_short_10x",
+            )
+        ]  # fmt: skip
+    ),
 }
 
 

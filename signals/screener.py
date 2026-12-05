@@ -6,7 +6,8 @@ The morning message: the CANDIDATE section first (rules of the hypothesis engine
 paper record, signals/candidates.py: today's entries are logged here, before 01:00 UTC),
 the MONITOR line (signals/monitor.py: calibration, drift, lag and missed days of the paper
 test and the candidates; its alerts follow as separate messages, only when it is time to
-act), then the market context below.
+act), the EVENTS block on days with a macro event or an expiry today or tomorrow
+(signals/events.py), then the market context below.
 
 Once a day, as soon as the features of today (decision date D, data of days <= D-1) are
 built: the members that meet each rule, top ROWS_PER_RULE by its sort column, and a market
@@ -173,6 +174,9 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
         print(f"candidates of {day} wait for complete features")
         return args.nothing_new_exit_code
     text = message(day, panel)
+    block = events_block(args, now)
+    if block is not None:
+        text = f"{block}\n\n{text}"
     report = monitor_report(args, now)
     if report is not None:
         text = f"{report.line}\n\n{text}"
@@ -197,6 +201,18 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
 
             monitor.save_state(args.signals_dir, report.state)
     return 0
+
+
+def events_block(args: argparse.Namespace, now: datetime) -> str | None:
+    """Today's and tomorrow's events (signals/events.py), or None without one. A failure
+    becomes the block: the morning message still goes out."""
+    from signals import events
+
+    try:
+        return events.daily_section(args.warehouse, now, args.candidates_dir)
+    except Exception as error:  # reported in the message, not swallowed
+        traceback.print_exc()
+        return f"📅 EVENTS failed: {type(error).__name__}: {error}"
 
 
 @dataclass

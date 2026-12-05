@@ -77,6 +77,7 @@ def test_sent_once_a_day_and_not_before_the_features(
     sent: list[str] = []
     monkeypatch.setattr("signals.notify.send", sent.append)
     monkeypatch.setattr(screener, "read_today", lambda w, d: _read(w, d))
+    monkeypatch.setattr("signals.events.daily_section", lambda w, now, c: None)
     out = tmp_path / "out"
     args = ["--out-dir", str(out), "--nothing-new-exit-code", "99"]
     args += ["--candidates-dir", str(tmp_path / "candidates")]  # none registered
@@ -102,3 +103,30 @@ def _read(path: Path, day: date) -> pd.DataFrame:
         return con.execute(
             "select * from staging.int_um__features_daily where decision_date = ?", [day]
         ).df()
+
+
+def test_events_block_sits_above_the_market_and_a_failure_does_not_stop_the_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[str] = []
+    monkeypatch.setattr("signals.notify.send", sent.append)
+    monkeypatch.setattr(screener, "read_today", lambda w, d: _read(w, d))
+    path = warehouse(tmp_path, [DAY])
+    args = ["--warehouse", str(path), "--candidates-dir", str(tmp_path / "candidates")]
+    args += ["--signals-dir", str(tmp_path / "signals")]
+    clock = lambda: datetime(2026, 11, 28, 0, 20, tzinfo=UTC)  # noqa: E731
+
+    monkeypatch.setattr("signals.events.daily_section", lambda w, now, c: "📅 EVENTS - x")
+    assert screener.main([*args, "--out-dir", str(tmp_path / "a")], clock=clock) == 0
+    assert sent[0].startswith("📅 EVENTS - x\n\n🔎 CONTEXT")
+
+    def broken(w: Path, now: datetime, c: Path) -> str:
+        raise RuntimeError("no calendar")
+
+    monkeypatch.setattr("signals.events.daily_section", broken)
+    assert screener.main([*args, "--out-dir", str(tmp_path / "b")], clock=clock) == 0
+    assert sent[1].startswith("📅 EVENTS failed: RuntimeError: no calendar\n\n🔎 CONTEXT")
+
+    monkeypatch.setattr("signals.events.daily_section", lambda w, now, c: None)
+    assert screener.main([*args, "--out-dir", str(tmp_path / "c")], clock=clock) == 0
+    assert sent[2].startswith("🔎 CONTEXT")

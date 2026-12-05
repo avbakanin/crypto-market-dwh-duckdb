@@ -12,9 +12,11 @@ Three landing zones, each with its own watermark (the newest record per file):
   ({"date": seconds, "totalCirculatingUSD": {peg: usd}, ...}) as received. The endpoint
   serves the whole history; only days after the watermark that have ended are written
   (the newest point is today's, still moving).
-- fred_daily/<batch>/{VIXCLS,DGS10,SP500}.json: FRED observations from the public CSV (no
-  key), {"observation_date", "value"} as text (empty on market holidays). From the day
-  after the watermark; FRED revises none of these series.
+- fred_daily/<batch>/{VIXCLS,DGS10,SP500,DGS2,DFEDTARU}.json: FRED observations from the
+  public CSV (no key), {"observation_date", "value"} as text (empty on market holidays).
+  From the day after the watermark; FRED revises none of these series. DGS2 (the 2-year
+  yield's move on a release day) and DFEDTARU (the fed funds target's upper limit, in force
+  from the day after a decision) are the outcomes of the macro events (docs/events.md).
 A record is extracted once (the first value seen): what the pipeline knew, as it knew it.
 One as-of moment for all.
 """
@@ -48,7 +50,7 @@ DVOL_START_MS = 1_616_544_000_000  # 2021-03-24, the index's first day
 STABLECOINS_URL = "https://stablecoins.llama.fi/stablecoincharts/all"
 STABLECOINS_FILE = "ALL"
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
-FRED_SERIES = ("VIXCLS", "DGS10", "SP500")
+FRED_SERIES = ("VIXCLS", "DGS10", "SP500", "DGS2", "DFEDTARU")
 FRED_START = date(2015, 1, 1)
 
 TIMEOUT_S = 30

@@ -430,3 +430,70 @@ def symbol(store: Store, name: str, days: int = 30) -> dict[str, Any]:
             "forward": [r for r in forward if s in (r.get("symbol"), r.get("hedge_symbol"))],
         }
     )
+
+
+# --- events ------------------------------------------------------------------------------
+
+EVENT_LAST_MAX = 50
+# The summary's columns worth relaying (mart_market_event_summary has more).
+EVENT_SUMMARY_COLUMNS = (
+    "grouping", "group_value", "symbol", "n_events", "abs_ret_4h", "base_abs_ret_4h",
+    "ratio_abs_ret_4h", "abs_ret_24h", "base_abs_ret_24h", "ratio_abs_ret_24h",
+    "up_share_24h", "ret_24h", "ret_24h_low", "ret_24h_high", "ret_72h", "survive_long_5x",
+    "survive_short_5x", "survive_long_10x", "survive_short_10x", "base_survive_long_10x",
+    "base_survive_short_10x",
+)  # fmt: skip
+
+
+def events(store: Store, event_type: str | None = None, last: int = 10) -> dict[str, Any]:
+    """The event calendar: the next 45 days, what usually followed each type (BTC and ETH,
+    every grouping), and the newest past events with outcome and reaction."""
+    kinds = marts.EVENT_TYPES if event_type is None else (event_type.strip().upper(),)
+    unknown = [k for k in kinds if k not in marts.EVENT_TYPES]
+    if unknown:
+        raise StoreError(
+            f"Unknown event type {unknown[0]!r}: one of {', '.join(marts.EVENT_TYPES)}"
+        )
+    snapshot, con = store.open()
+    if not marts.has_events(snapshot):
+        raise StoreError(f"The event tables are not in export {snapshot.export_id}")
+    now = datetime.now(UTC)
+    last = max(1, min(last, EVENT_LAST_MAX))
+    out: dict[str, Any] = {
+        "export": export_info(snapshot),
+        "notes": (
+            "Context, not a signal. Windows start at the event's hour (08:30 releases: 30 "
+            "minutes before). ratio_* = event median over the median of the same hours on "
+            "30 ordinary weekdays before it. ret_24h_low/high = 95 % interval of the median "
+            "(from 10 events). Surprise groups: the 2-year yield's move over the day, "
+            "yields_up/yields_down = at least 5 bp."
+        ),
+        "upcoming": records(marts.upcoming_events(con, now)),
+        "types": {},
+    }
+    columns = ", ".join(EVENT_SUMMARY_COLUMNS)
+    for kind in kinds:
+        summary = rows(
+            con,
+            f"SELECT {columns} FROM {marts.EVENT_SUMMARY} WHERE event_type = ? "
+            "ORDER BY symbol, grouping <> 'all', grouping, group_value",
+            [kind],
+        )
+        recent = rows(
+            con,
+            f"""
+            SELECT e.event_time_utc, e.detail, e.outcome_text, e.dgs2_change_bp,
+                   b.ret_1h AS btc_ret_1h, b.ret_4h AS btc_ret_4h, b.ret_24h AS btc_ret_24h,
+                   b.ret_72h AS btc_ret_72h, h.ret_24h AS eth_ret_24h
+            FROM {marts.EVENTS} AS e
+            LEFT JOIN {marts.EVENT_WINDOWS} AS b ON b.event_id = e.event_id
+                AND b.symbol = 'BTCUSDT' AND b.window_kind = 'event'
+            LEFT JOIN {marts.EVENT_WINDOWS} AS h ON h.event_id = e.event_id
+                AND h.symbol = 'ETHUSDT' AND h.window_kind = 'event'
+            WHERE e.event_type = ? AND e.event_time_utc < ?
+            ORDER BY e.event_time_utc DESC LIMIT ?
+            """,
+            [kind, now, last],
+        )
+        out["types"][kind] = {"summary": summary, "recent": recent}
+    return out

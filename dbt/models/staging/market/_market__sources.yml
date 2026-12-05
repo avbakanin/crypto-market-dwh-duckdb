@@ -29,11 +29,29 @@ sources:
             error_after: null
       - name: fred_daily
         description: >
-          FRED observations (symbol = series: VIXCLS, DGS10, SP500), {"observation_date",
-          "value"} as text, empty on market holidays.
+          FRED observations (symbol = series: VIXCLS, DGS10, SP500, DGS2, DFEDTARU),
+          {"observation_date", "value"} as text, empty on market holidays.
         config:
           loaded_at_field: "(payload->>'observation_date')::date::timestamptz + interval 1 day"
           freshness:
             # Weekends, US holidays and VIX published a day late: up to ~4 days.
             warn_after: {count: 100, period: hour}
             error_after: null
+      - name: fred_vintages
+        description: >
+          ALFRED observations by real-time period (ingestion/extract_events.py; symbol =
+          series: CPIAUCNS, CPILFENS, PAYEMS), {"date", "realtime_start", "value"} as text:
+          the value of a month as published from realtime_start on ("." = none). Rows are
+          appended when a new vintage appears.
+        config:
+          loaded_at_field: "(payload->>'realtime_start')::date::timestamptz"
+          freshness:
+            # Monthly releases; the 2025 shutdown held CPI back for 7 weeks.
+            warn_after: {count: 1300, period: hour}
+            error_after: null
+      - name: fred_release_dates
+        description: >
+          Release dates of Consumer Price Index (symbol CPI, release 10) and Employment
+          Situation (NFP, release 50) from 2019-11-01, the scheduled ones included,
+          {"release_id", "date"} (ingestion/extract_events.py). A snapshot of the schedule:
+          a batch is written when a list changes, so the newest batch is the schedule.

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ingestion import (
     collect_liquidations,
+    extract_events,
     extract_funding,
     extract_klines,
     extract_long_short,
@@ -216,6 +217,21 @@ FRED_DAILY = RawDataset(
 )
 MARKET_REGIME = (DERIBIT_DVOL_1D, DEFILLAMA_STABLECOINS_1D, FRED_DAILY)
 
+# US macro release calendar from the FRED API (extract_events.py, docs/events.md).
+FRED_VINTAGES = RawDataset(
+    name="fred_vintages",
+    landing_dir=extract_events.VINTAGES_DIR,
+    table="raw.fred_vintages",
+    key_sql="(payload->>'date') || '|' || (payload->>'realtime_start')",
+)
+FRED_RELEASE_DATES = RawDataset(
+    name="fred_release_dates",
+    landing_dir=extract_events.RELEASE_DATES_DIR,
+    table="raw.fred_release_dates",
+    key_sql="payload->>'date'",
+)
+MACRO_EVENTS = (FRED_VINTAGES, FRED_RELEASE_DATES)
+
 # Loaded in this order.
 DATASETS = (
     *BASELINE_DATASETS,
@@ -233,4 +249,5 @@ DATASETS = (
     UM_ARCHIVE_BOOK_DEPTH_1H,
     UM_API_PREMIUM_INDEX_1H,
     *MARKET_REGIME,
+    *MACRO_EVENTS,
 )
