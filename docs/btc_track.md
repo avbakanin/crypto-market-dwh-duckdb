@@ -109,6 +109,65 @@ unread), then forward. Thresholds are quantiles of discovery only. Gates 1-5 as 
 Telegram: a BTC message after every DAG run (every 3 hours): the state and which rules
 fire, long or short, labelled CANDIDATE / PAPER until their criteria are met.
 
+## Grammar btc_v1 (pre-registered 2026-12-05, before its first run)
+
+Written and committed before any label of a BTC rule was read; the criteria below are not
+moved after the results. Code: `research/btc_grammar.py` (the rules, in the same commit),
+the run in `research/btc_engine.py`.
+
+**Rules: 3 360**, family `btc:` in the hypothesis ledger (`btc:<hash>`, the hash of the
+definition with grammar `btc_v1`, cadence and threshold method `discovery_quantiles_v1`),
+results in their own registry `data/research/btc_engine/results.jsonl`. The main grammar,
+its ledger entries and its freeze are untouched.
+
+| Cadence | Condition features | Regime legs | Horizons | Rules |
+| --- | --- | --- | --- | --- |
+| 1d (`int_btc__features_daily`) | 20: `ret_1d/7d/30d/90d`, `close_to_sma20`, `close_to_sma200`, `sma50_to_sma200`, `rv_30d`, `rv_7d_to_90d`, `drawdown_365d`, `range_pos_30d`, `funding_7d`, `funding_z_30d`, `oi_chg_7d`, `global_ls_chg_7d`, `taker_buy_share_7d`, `premium_7d`, `vix_chg_7d`, `spx_ret_30d`, `dgs10_chg_30d` | `close_to_sma200` (trend), `rv_30d` (volatility), `vix` (risk appetite) | 1, 3, 7, 14 d | (80 + 232) x 2 x 4 = 2 496 |
+| 3h (`int_btc__features_3h`) | 12: `ret_3h/12h/24h/72h`, `rv_24h_to_30d`, `close_to_sma24h`, `close_to_sma168h`, `range_pos_24h`, `premium_24h`, `taker_buy_share_24h`, `volume_ratio_3h`, `oi_chg_24h` | `close_to_sma200`, `rv_30d` (daily, of the decision's day) | 4, 12, 24 h | (48 + 96) x 2 x 3 = 864 |
+
+- Single conditions: a condition feature below q10 / q20 or above q80 / q90 (4 per feature).
+- Regime pairs: a regime leg in its low or high third (below q30 / above q70) and a
+  condition feature other than the regime itself below q20 / above q80 (4 per pair).
+- Sides long and short (no hedged sides: BTC is the hedge), every horizon of the cadence.
+- Thresholds: quantiles of the feature over the discovery decisions of the cadence only,
+  one fixed value per (feature, level); a feature with < 365 discovery days with a value
+  has none (all 20 + 12 + `vix` have >= 479). Left out on purpose: calendar features
+  (categorical; seasonality is on the tab) and `days_since_halving` (1.5 cycles in
+  discovery), DVOL (282 discovery days), book imbalance (from 2023).
+
+**Periods:** discovery 2016-01-01 .. 2021-12-31, validation 2022-01-01 .. 2025-06-30,
+holdout from 2025-07-01 (the main track's): no label exiting on or after it is read (the
+query filters on `exit_time`), no feature of a decision from it either. A label whose exit
+reaches the end of its period is blanked in that period (exact `exit_time`).
+
+**Labels:** `fct_btc_forward_returns` as built (14 bps round trip, funding in the
+perpetual era, MAE / MFE); no event-cost overlay (BTC's book never binds at $10k).
+
+**Gates** (research/engine.py functions, `Settings` defaults except the periods):
+
+1. discovery: >= 30 events on >= 15 days, mean net > 0, MAE p10 above the 3x stop;
+2. robustness on discovery: neighbouring levels keep the sign, no year (>= 10 events) with
+   a negative mean, no day and no single decision > 20 % of the profit (one series: the
+   per-contract check is per decision), still > 0 at twice the costs;
+3. validation: one-sided p of the mean from a day-block bootstrap (blocks of max(7, horizon
+   in days) days, 5 000 samples), Benjamini-Hochberg at 5 % over every btc rule that
+   reached gate 3 (both cadences, one family, separate from the main engine's), mean > 0;
+4. placebo on discovery + validation: the same rule on labels permuted within (month, sign
+   of BTC's `close_to_sma50`), 1 000 draws, p < 0.05: the rule beats random decisions of the
+   same month and trend regime, which removes BTC's drift (always long is not an edge);
+5. de-duplication: within a cadence as the engine (Jaccard of decisions > 0.5, or of fire
+   days on the same side > 0.5); across cadences, on the same side, Jaccard of fire days
+   > 0.5; the rule with the lower validation p stays.
+
+**Perpetual-era check** (a filter after gate 5): over discovery + validation decisions from
+2020-01-01 (labels with funding), >= 30 events and mean net > 0. Rules of perpetual-only
+features pass or fail it on the same data as gate 1-3.
+
+A **survivor** passes gates 1-5 and the perpetual-era check; survivors are reported long
+and short separately and become candidates only in B5. Expected outcome, stated now: few
+or none. If none, that is the result: no second pass, no new levels or features, without
+the owner's decision.
+
 ## Stages
 
 | | What | State |
