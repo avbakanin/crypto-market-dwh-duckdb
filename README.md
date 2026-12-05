@@ -186,6 +186,15 @@ port sends the same message).
 
 <img src="docs/images/telegram_alert.png" alt="Telegram alert for a failed dbt build" width="420">
 
+**Telegram, the morning messages** (2026-12-05): the paper test's two model versions with
+their hedges, exits and research record; then the candidates (five rules that fired on the
+same coins, sent as one bet with its exits and size), the monitor's line and the market
+context.
+
+<img src="docs/images/telegram_paper_test.png" alt="PAPER TEST message: the model's picks of the day" width="580">
+
+<img src="docs/images/telegram_candidates.png" alt="CANDIDATE, MONITOR and CONTEXT message" width="580">
+
 ## The first study: pumps
 
 The project started with one question: what happens to volume, open interest and funding

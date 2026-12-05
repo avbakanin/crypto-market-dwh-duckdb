@@ -157,18 +157,23 @@ funding_7d > q80 and btc_ret_7d < q20 -> LONG 7d · CANDIDATE
 и тех же монетах, они приходят одним блоком:
 
 ```
-3 rules = one bet on a market rebound: LONG, 27 coins; the most traded - ...
-  in all 3: AKEUSDT, PIEVERSEUSDT, ...
-  exit 2026-12-11 (7d), 2026-12-18 (14d) at 01:00 UTC
-  size: <= $150k in all at equal weights over 27 coins, each <= 10 bps (thinnest JCTUSDT $6k)
-• funding_7d > q80 and btc_ret_7d < q20 · 7d · CANDIDATE: P >0.99, ...
+5 rules = one bet on a market rebound: LONG, 34 coins; the most traded - EVAAUSDT (#7, depth ±1 % $88k, <= $18k at 10 bps), BNBUSDT (...), AKEUSDT (...)
+  exit 2026-12-12 (7d), 2026-12-19 (14d) at 01:00 UTC
+  size: <= $100k in all at equal weights over 34 coins, each <= 10 bps (thinnest OUSDT $3k)
+• funding_7d > q80 and btc_ret_7d < q20 · 7d · CANDIDATE: P >0.99, hit ~61%, expected +5.1%; history 2,883 cases, mean +9.2%; stop MAE p10 -27% (<= 3x), target MFE +16%; 18 coins; forward 0 t.d.
 • ...
 ```
 
-Это **одна ставка, а не три.** Три правила говорят одно и то же («рынок отскочит»), и
-открывать позицию трижды не надо. `in all 3` — монеты, попавшие во все правила.
-`exit` — даты выхода по срокам правил. `size` — размер всей ставки при равных долях:
-ограничен самой «тонкой» монетой.
+Это **одна ставка, а не пять.** Правила говорят одно и то же («рынок отскочит»), и
+открывать позицию несколько раз не надо. `exit` — даты выхода по срокам правил. `size` —
+размер всей ставки при равных долях: ограничен самой «тонкой» монетой. Строка
+`in all 5: …` (монеты, попавшие во все правила) появляется, только если такие монеты есть
+и их меньше, чем всего монет.
+
+Строка правила в блоке — сжатые строки 1–3 одиночного блока: `P` = `P(edge>0)`,
+`expected` — ожидаемый net, `stop MAE p10 … (<= 3x)` — стоп и плечо, `target MFE` — цель,
+`18 coins` — сколько монет у этого правила, `forward 0 t.d.` — торговых дней с закрытыми
+исходами (с 10 т.д. добавится `, alone P x`).
 
 **Как реагировать:** кандидат — лучшее, что есть сейчас, но будущее его ещё не
 подтвердило. Если торговать, то по рекомендациям блока: стоп за MAE p10, плечо не выше
