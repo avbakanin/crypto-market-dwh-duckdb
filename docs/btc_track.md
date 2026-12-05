@@ -52,11 +52,39 @@ are not comparable with it).
 - Perpetual-era structure data keeps its lags (premium hourly to T-1h, metrics as
   published, spot and book D-2).
 
-## Labels (B2)
+## Features and labels (B2)
 
-As `fct_um_forward_returns`: taker 5 bps per side plus the sqrt slippage on $10k, funding
-settled in (entry, exit] (none before the perpetual, flagged `era`), net long and net short,
-MAE / MFE from the hourly path, survival at 2 / 3 / 5 / 10 / 20x on isolated margin.
+`int_btc__features_daily` (decision D, bars to D-1; a window needs all its days):
+
+| Group | Columns | From |
+| --- | --- | --- |
+| momentum | `ret_1d` .. `ret_365d` (1, 3, 7, 14, 30, 90, 180, 365) | 2015-2016 |
+| trend | `close_to_sma20/50/200`, `sma50_to_sma200` | 2015-07 |
+| volatility | `rv_7d/30d/90d` (daily, from hourly log returns), `rv_7d_to_90d` | 2015 |
+| position | `drawdown_365d`, `rise_from_low_365d`, `range_pos_30d` | 2016 |
+| calendar | `days_since_halving`, `weekday`, `month_of_year` | 2015 |
+| perpetual | funding, open interest, long/short, taker, turnover, breadth (from `int_um__features_daily`); premium, spot share, book imbalance (from `int_um__structure_features_daily`) | 2020-02 .. 2023-01 |
+| regime | `dvol_btc`, `dvol_btc_chg_7d`, `stablecoins_chg_30d` | 2020-2021 |
+| macro | `vix`, `vix_chg_7d`, `spx_ret_30d`, `dgs10`, `dgs10_chg_30d` (`macros/fred_regime.sql`, shared with `int_market__regime_daily`) | 2015-2017 |
+
+`int_btc__features_3h` (decision T, candles to T-1h): `ret_1h` .. `ret_72h`, `rv_24h`,
+`rv_24h_to_30d`, `close_to_sma24h/168h`, `range_pos_24h`, `hour_of_day`, `weekday`; from
+2020 `premium_1h/24h`, `taker_buy_share_3h/24h`, `volume_ratio_3h` (3 hours against 30
+days), `oi_chg_3h/24h` (snapshot at T-1h), `funding_last`. The day's daily features are
+joined by `decision_date`.
+
+`fct_btc_forward_returns` (as `fct_um_forward_returns`): per (cadence, decision_time,
+horizon_hours), entry at the open of T+1h, exit at the open of entry + horizon (or the next
+traded hour within a day), round trip 14 bps (BTC's sqrt impact of $10k is below the 2 bps
+floor every day), funding settled in (entry, exit] in the perpetual era (`era`), MAE / MFE
+of the hours from entry to before exit, `max_leverage_long/short` = 1 / (1 % - MAE). Built
+on a dense hourly grid with windows (1 s; a range join took 89 s).
+
+Checks: unit tests that days / hours from the decision on change nothing (mutants with a
+following frame, `lead`, an unclosed day fail) and labels against hand-computed trades
+(a path past the target and funding before the perpetual fail); stop tests on keys,
+MAE <= 0 <= MFE, the exit window, the cost, no funding outside the perpetual, and every
+price feature from 2016.
 
 ## Analytics tab (B3)
 
@@ -80,8 +108,8 @@ message only when a BTC candidate fires.
 
 | | What | State |
 | --- | --- | --- |
-| B1 | 10-year hourly history, splice, DQ | in progress |
-| B2 | BTC features (daily, 3-hourly) and labels, leakage tests | |
+| B1 | 10-year hourly history, splice, DQ | done 2026-12-05 |
+| B2 | BTC features (daily, 3-hourly) and labels, leakage tests | done 2026-12-05 |
 | B3 | BTC tab, morning block, MCP `btc` | |
 | B4 | grammar `btc_v1` pre-registration and run, gates 1-5 | |
 | B5 | candidates, forward clock, intraday alerts | |

@@ -41,3 +41,217 @@ models:
               arguments:
                 min_value: 1
                 max_value: 24
+
+  - name: int_btc__features_daily
+    description: >
+      BTC features per decision day D from the spliced bars up to D-1 (2015 on), the
+      perpetual's features (2020 on), DVOL / stablecoins and FRED (docs/btc_track.md).
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "feature_date = decision_date - 1"
+      - dbt_utils.expression_is_true:
+          arguments:
+            # A year of history from 2016: every price feature is there.
+            expression: >
+              ret_365d is not null and close_to_sma200 is not null and rv_90d is not null
+              and drawdown_365d is not null and days_since_halving > 0
+          config:
+            where: "decision_date >= date '2016-01-02'"
+    columns:
+      - name: decision_date
+        data_tests: [unique, not_null]
+
+  - name: int_btc__features_3h
+    description: >
+      BTC intraday features per decision hour T (00, 03, .., 21 UTC) from the hourly candles
+      up to T-1h; the perpetual's premium, taker flow, volume, open interest and funding
+      from 2020 (docs/btc_track.md).
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "feature_hour = decision_time - interval 1 hour and hour_of_day % 3 = 0"
+    columns:
+      - name: decision_time
+        data_tests: [unique, not_null]
+
+unit_tests:
+  - name: btc_daily_features_read_the_past_only
+    description: >
+      400 calm days (2026-01-01 .. 2027-02-04, the price 100 every hour) and day 400 changed
+      until 22:00 (the price 1000 / 2000 in turns): the decision of day 400 reads the calm
+      days only, and day 400, not closed, makes no decision. A mutant whose window reaches
+      D (lead, a following frame, D's own bar) or that takes an unclosed day fails.
+    model: int_btc__features_daily
+    given:
+      - input: ref('int_btc__price_1h')
+        format: sql
+        rows: |
+          select
+              ts as open_time,
+              epoch_ms(ts) as open_time_ms,
+              'perp' as price_source,
+              px as open_price, px as high_price, px as low_price, px as close_price,
+              px as raw_close,
+              1.0::double as splice_factor,
+              null::double as quote_volume,
+              null::double as taker_buy_quote_volume,
+              null::bigint as trade_count
+          from (
+              select
+                  timestamptz '2026-01-01 00:00:00+00' + to_hours(i) as ts,
+                  case when i < 400 * 24 then 100.0 when i % 2 = 0 then 1000.0 else 2000.0 end
+                      ::double as px
+              from range(400 * 24 + 23) as r (i)
+          )
+      - input: ref('int_btc__bars_1d')
+        format: sql
+        rows: |
+          select
+              date '2026-01-01' + i::integer as trade_date,
+              px as open_price,
+              case when i < 400 then px else 2000.0 end as high_price,
+              px as low_price,
+              case when i < 400 then px else 2000.0 end as close_price,
+              case when i < 400 then 24 else 23 end::bigint as hours,
+              0::bigint as perp_hours,
+              'perp' as price_source,
+              null::double as quote_volume,
+              null::double as taker_buy_quote_volume
+          from (select i, case when i < 400 then 100.0 else 1000.0 end::double as px from range(401) as r (i))
+      - input: ref('int_um__features_daily')
+        rows: []
+      - input: ref('int_um__structure_features_daily')
+        rows: []
+      - input: ref('int_market__regime_daily')
+        rows: []
+      - input: ref('stg_market__fred_daily')
+        rows: []
+    expect:
+      format: sql
+      rows: |
+        -- Every column: the price features are 0 once their window is full; the
+        -- perpetual, regime and FRED inputs are empty.
+        select
+            d as decision_date,
+            d - 1 as feature_date,
+            case when i >= 2 then 0.0 end::double as ret_1d,
+            case when i >= 4 then 0.0 end::double as ret_3d,
+            case when i >= 8 then 0.0 end::double as ret_7d,
+            case when i >= 15 then 0.0 end::double as ret_14d,
+            case when i >= 31 then 0.0 end::double as ret_30d,
+            case when i >= 91 then 0.0 end::double as ret_90d,
+            case when i >= 181 then 0.0 end::double as ret_180d,
+            case when i >= 366 then 0.0 end::double as ret_365d,
+            case when i >= 20 then 0.0 end::double as close_to_sma20,
+            case when i >= 50 then 0.0 end::double as close_to_sma50,
+            case when i >= 200 then 0.0 end::double as close_to_sma200,
+            case when i >= 200 then 0.0 end::double as sma50_to_sma200,
+            case when i >= 7 then 0.0 end::double as rv_7d,
+            case when i >= 30 then 0.0 end::double as rv_30d,
+            case when i >= 90 then 0.0 end::double as rv_90d,
+            null::double as rv_7d_to_90d,
+            case when i >= 365 then 0.0 end::double as drawdown_365d,
+            case when i >= 365 then 0.0 end::double as rise_from_low_365d,
+            null::double as range_pos_30d,
+            d - date '2024-04-20' as days_since_halving,
+            isodow(d) as weekday,
+            month(d) as month_of_year,
+            null as funding_1d,
+            null as funding_7d,
+            null as funding_z_30d,
+            null as oi_chg_1d,
+            null as oi_chg_7d,
+            null as oi_to_turnover_7d,
+            null as global_ls,
+            null as global_ls_chg_7d,
+            null as top_position_ls,
+            null as top_account_ls,
+            null as taker_buy_share_1d,
+            null as taker_buy_share_7d,
+            null as turnover_z_30d,
+            null as breadth_above_sma20,
+            null as breadth_ret_7d_median,
+            null as premium_1d,
+            null as premium_7d,
+            null as premium_z_30d,
+            null as spot_share_7d,
+            null as imbalance_1pct_7d,
+            null as dvol_btc,
+            null as dvol_btc_chg_7d,
+            null as stablecoins_chg_30d,
+            null as vix,
+            null as vix_chg_7d,
+            null as spx_ret_30d,
+            null as dgs10,
+            null as dgs10_chg_30d
+        from (select i, date '2026-01-01' + i::integer as d from range(1, 401) as r (i))
+
+  - name: btc_intraday_features_read_the_past_only
+    description: >
+      31 calm days of hours (the price 100) and two changed hours from 2026-02-01 00:00 on
+      (1000, 2000): the decision of 00:00 reads the calm hours only; the changed hours make
+      no decision (01:00 and 02:00 are not decision hours, 03:00 needs the 02:00 candle).
+    model: int_btc__features_3h
+    given:
+      - input: ref('int_btc__price_1h')
+        format: sql
+        rows: |
+          select
+              ts as open_time,
+              epoch_ms(ts) as open_time_ms,
+              'perp' as price_source,
+              px as open_price, px as high_price, px as low_price, px as close_price,
+              px as raw_close,
+              1.0::double as splice_factor,
+              null::double as quote_volume,
+              null::double as taker_buy_quote_volume,
+              null::bigint as trade_count
+          from (
+              select
+                  timestamptz '2026-01-01 00:00:00+00' + to_hours(i) as ts,
+                  case when i < 744 then 100.0 when i = 744 then 1000.0 else 2000.0 end
+                      ::double as px
+              from range(746) as r (i)
+          )
+      - input: ref('int_um__premium_index_1h')
+        rows: []
+      - input: ref('int_um__metrics_1h')
+        rows: []
+      - input: ref('int_um__funding_rate')
+        rows: []
+    expect:
+      format: sql
+      rows: |
+        -- Every column: the price features are 0 once their window is full; the
+        -- perpetual's inputs are empty.
+        select
+            t as decision_time,
+            t::date as decision_date,
+            t - interval 1 hour as feature_hour,
+            hour(t) as hour_of_day,
+            isodow(t) as weekday,
+            case when i >= 1 then 0.0 end::double as ret_1h,
+            case when i >= 3 then 0.0 end::double as ret_3h,
+            case when i >= 6 then 0.0 end::double as ret_6h,
+            case when i >= 12 then 0.0 end::double as ret_12h,
+            case when i >= 24 then 0.0 end::double as ret_24h,
+            case when i >= 72 then 0.0 end::double as ret_72h,
+            case when i >= 24 then 0.0 end::double as rv_24h,
+            null::double as rv_24h_to_30d,
+            case when i >= 23 then 0.0 end::double as close_to_sma24h,
+            case when i >= 167 then 0.0 end::double as close_to_sma168h,
+            null::double as range_pos_24h,
+            null as premium_1h,
+            null as premium_24h,
+            null as taker_buy_share_3h,
+            null as taker_buy_share_24h,
+            null as volume_ratio_3h,
+            null as oi_chg_3h,
+            null as oi_chg_24h,
+            null as funding_last
+        from (
+            select i, timestamptz '2026-01-01 00:00:00+00' + to_hours(i + 1) as t
+            from range(744) as r (i)
+        )
+        where (i + 1) % 3 = 0

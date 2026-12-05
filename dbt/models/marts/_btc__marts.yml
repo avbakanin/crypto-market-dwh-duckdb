@@ -1,0 +1,92 @@
+version: 2
+
+models:
+  - name: fct_btc_forward_returns
+    description: >
+      What a BTCUSDT position opened after a decision earns, per (cadence, decision_time,
+      horizon_hours): cadence 1d (D 00:00, 1 / 3 / 7 / 14 days) and 3h (every third hour,
+      4 / 12 / 24 hours); entry at T+1h, costs 14 bps, funding of the perpetual era, MAE /
+      MFE and the leverage that survived (docs/btc_track.md).
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [cadence, decision_time, horizon_hours]
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: >
+              mae_long <= 0 and mfe_long >= 0 and mae_short <= 0 and mfe_short >= 0
+              and exit_time >= entry_time + to_hours(horizon_hours)
+              and exit_time < entry_time + to_hours(horizon_hours) + interval 1 day
+              and abs(cost_return - 0.0014) < 1e-12
+              and (era = 'perp' or funding_return = 0)
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: >
+              (cadence = '1d' and horizon_hours in (24, 72, 168, 336))
+              or (cadence = '3h' and horizon_hours in (4, 12, 24))
+    columns:
+      - name: era
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [perp, spot, bitstamp]
+
+unit_tests:
+  - name: btc_labels_against_hand_computed_trades
+    description: >
+      Decisions 2026-01-01 00:00 (perpetual entry at 01:00, daily and 3-hourly) and 03:00
+      (entry at 04:00 on a spot candle). Entry 100, exit at 05:00 125; the low 87.5 at
+      02:00, the high 150 at 03:00, the low 50 at 05:00 (the 4-hour exit candle: not in that
+      path); the 01:00 candle of day 2 is missing, so the 24-hour exit is 02:00. Funding
+      settles at 00:00 (before entry), 04:00, 05:00, 08:00, 16:00 and 00:00 of day 2; the
+      spot entry gets none. A mutant with a path past the target, a funding window that
+      takes the entry hour or misses the exit hour, or funding before the perpetual fails.
+    model: fct_btc_forward_returns
+    given:
+      - input: ref('int_btc__price_1h')
+        format: sql
+        rows: |
+          select
+              ts as open_time,
+              epoch_ms(ts) as open_time_ms,
+              case when i = 4 then 'spot' else 'perp' end as price_source,
+              case when i = 5 then 125.0 else 100.0 end::double as open_price,
+              case when i = 3 then 150.0 when i = 5 then 125.0 else 100.0 end::double
+                  as high_price,
+              case when i = 2 then 87.5 when i = 5 then 50.0 else 100.0 end::double
+                  as low_price,
+              100.0::double as close_price,
+              100.0::double as raw_close,
+              1.0::double as splice_factor,
+              null::double as quote_volume,
+              null::double as taker_buy_quote_volume,
+              null::bigint as trade_count
+          from (
+              select i, timestamptz '2026-01-01 00:00:00+00' + to_hours(i) as ts
+              from range(27) as r (i)
+              where i <> 25
+          )
+      - input: ref('int_btc__features_daily')
+        rows:
+          - {decision_date: 2026-01-01}
+      - input: ref('int_btc__features_3h')
+        rows:
+          - {decision_time: "2026-01-01 00:00:00+00"}
+          - {decision_time: "2026-01-01 03:00:00+00"}
+      - input: ref('int_um__funding_rate')
+        rows:
+          - {contract_symbol: BTCUSDT, funding_hour: "2026-01-01 00:00:00+00", funding_rate: 0.5}
+          - {contract_symbol: BTCUSDT, funding_hour: "2026-01-01 04:00:00+00", funding_rate: 0.0078125}
+          - {contract_symbol: BTCUSDT, funding_hour: "2026-01-01 05:00:00+00", funding_rate: 0.00390625}
+          - {contract_symbol: BTCUSDT, funding_hour: "2026-01-01 08:00:00+00", funding_rate: 0.0625}
+          - {contract_symbol: BTCUSDT, funding_hour: "2026-01-01 16:00:00+00", funding_rate: 0.125}
+          - {contract_symbol: BTCUSDT, funding_hour: "2026-01-02 00:00:00+00", funding_rate: 0.25}
+          - {contract_symbol: ETHUSDT, funding_hour: "2026-01-01 04:00:00+00", funding_rate: 0.25}
+    expect:
+      rows:
+        - {cadence: 3h, decision_time: "2026-01-01 00:00:00+00", horizon_hours: 4, exit_time: "2026-01-01 05:00:00+00", exit_reason: target, era: perp, gross_return: 0.25, funding_return: 0.01171875, mae_long: -0.125, mfe_short: 0.125}
+        - {cadence: 3h, decision_time: "2026-01-01 00:00:00+00", horizon_hours: 12, exit_time: "2026-01-01 13:00:00+00", exit_reason: target, era: perp, gross_return: 0, funding_return: 0.07421875, mae_long: -0.5, mfe_short: 0.5}
+        - {cadence: 3h, decision_time: "2026-01-01 00:00:00+00", horizon_hours: 24, exit_time: "2026-01-02 02:00:00+00", exit_reason: next_hour, era: perp, gross_return: 0, funding_return: 0.44921875, mae_long: -0.5, mfe_short: 0.5}
+        - {cadence: 1d, decision_time: "2026-01-01 00:00:00+00", horizon_hours: 24, exit_time: "2026-01-02 02:00:00+00", exit_reason: next_hour, era: perp, gross_return: 0, funding_return: 0.44921875, mae_long: -0.5, mfe_short: 0.5}
+        - {cadence: 3h, decision_time: "2026-01-01 03:00:00+00", horizon_hours: 4, exit_time: "2026-01-01 08:00:00+00", exit_reason: target, era: spot, gross_return: 0, funding_return: 0, mae_long: -0.5, mfe_short: 0.5}
+        - {cadence: 3h, decision_time: "2026-01-01 03:00:00+00", horizon_hours: 12, exit_time: "2026-01-01 16:00:00+00", exit_reason: target, era: spot, gross_return: 0, funding_return: 0, mae_long: -0.5, mfe_short: 0.5}
