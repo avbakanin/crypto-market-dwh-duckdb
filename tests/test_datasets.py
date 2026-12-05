@@ -35,6 +35,8 @@ def test_datasets_are_loaded_klines_first() -> None:
         "fred_daily",
         "fred_vintages",
         "fred_release_dates",
+        "btc_spot_klines_1h",
+        "bitstamp_btcusd_1h",
     ]
 
 
@@ -83,4 +85,6 @@ def test_landing_zones_keep_their_directories() -> None:
         "fred_daily": "fred_daily",
         "fred_vintages": "fred_vintages",
         "fred_release_dates": "fred_release_dates",
+        "btc_spot_klines_1h": "btc_spot_klines_1h",
+        "bitstamp_btcusd_1h": "bitstamp_btcusd_1h",
     }

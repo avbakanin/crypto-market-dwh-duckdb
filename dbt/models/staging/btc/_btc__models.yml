@@ -1,0 +1,27 @@
+version: 2
+
+models:
+  - name: stg_btc__bitstamp_1h
+    description: Bitstamp BTC/USD hourly candles 2015-01-01 .. 2018-12-31, one row per open_time.
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "open_time_ms % 3600000 = 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: >
+              low_price <= least(open_price, close_price)
+              and high_price >= greatest(open_price, close_price)
+              and low_price > 0
+    columns:
+      - name: open_time
+        data_tests: [unique, not_null]
+
+  - name: stg_btc__spot_klines_1h
+    description: >
+      Binance spot BTCUSDT hourly candles 2017-08 .. 2020-12, one row per open_time. 43
+      candles of 2018-02-09 .. 02-11 are off the hour grid (open at :28:14.789, as the
+      archive has them); int_btc__price_1h leaves them out.
+    columns:
+      - name: open_time
+        data_tests: [unique, not_null]

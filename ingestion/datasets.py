@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ingestion import (
     collect_liquidations,
+    extract_btc_history,
     extract_events,
     extract_funding,
     extract_klines,
@@ -232,6 +233,22 @@ FRED_RELEASE_DATES = RawDataset(
 )
 MACRO_EVENTS = (FRED_VINTAGES, FRED_RELEASE_DATES)
 
+# BTC's hourly history before the perpetual archive (extract_btc_history.py, a one-off
+# backfill of fixed ranges; docs/btc_track.md).
+BTC_SPOT_KLINES_1H = RawDataset(
+    name="btc_spot_klines_1h",
+    landing_dir=extract_btc_history.SPOT_KLINES_1H.output_dir,
+    table="raw.binance_btc_spot_klines_1h",
+    key_sql="(payload->>'open_time')::bigint",  # ms: the range ends before 2025
+)
+BITSTAMP_BTCUSD_1H = RawDataset(
+    name="bitstamp_btcusd_1h",
+    landing_dir=extract_btc_history.BITSTAMP_DIR,
+    table="raw.bitstamp_btcusd_1h",
+    key_sql="(payload->>'timestamp')::bigint",
+)
+BTC_HISTORY = (BTC_SPOT_KLINES_1H, BITSTAMP_BTCUSD_1H)
+
 # Loaded in this order.
 DATASETS = (
     *BASELINE_DATASETS,
@@ -250,4 +267,5 @@ DATASETS = (
     UM_API_PREMIUM_INDEX_1H,
     *MARKET_REGIME,
     *MACRO_EVENTS,
+    *BTC_HISTORY,
 )

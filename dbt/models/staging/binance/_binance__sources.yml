@@ -164,6 +164,11 @@ sources:
           freshness:
             warn_after: {count: 6, period: hour}
             error_after: null
+      - name: binance_btc_spot_klines_1h
+        description: >
+          Binance spot BTCUSDT hourly candles 2017-08 .. 2020-12 from data.binance.vision
+          (ingestion/extract_btc_history.py): a one-off backfill of a fixed range, no
+          freshness. BTC's history before the perpetual archive (docs/btc_track.md).
       - name: binance_spot_archive_klines_1d
         description: >
           Daily spot candles of the pairs that may trade the universe's coins (the contract's

@@ -1,0 +1,15 @@
+version: 2
+
+sources:
+  - name: bitstamp
+    description: >
+      Bitstamp BTC/USD hourly OHLC 2015-01-01 .. 2018-12-31 from the public API
+      (ingestion/extract_btc_history.py): a one-off backfill of a fixed range, no freshness.
+      BTC's history before Binance (docs/btc_track.md).
+    schema: raw
+    loader: ingestion/extract_btc_history.py
+    tables:
+      - name: bitstamp_btcusd_1h
+        description: >
+          Hourly candles as received, {"timestamp": seconds (the hour's open), "open",
+          "high", "low", "close", "volume" (BTC)} as text.
