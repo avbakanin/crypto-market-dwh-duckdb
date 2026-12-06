@@ -1070,7 +1070,7 @@ def btc_price_chart(history: pd.DataFrame) -> None:
         )
         .properties(height=280)
     )
-    st.altair_chart(chart, use_container_width=True)
+    st.altair_chart(chart, width="stretch")
 
 
 def btc_season_chart(season: pd.DataFrame) -> None:
@@ -1097,7 +1097,7 @@ def btc_season_chart(season: pd.DataFrame) -> None:
         )
     )
     errors = alt.Chart(season).mark_rule(color=CONTROL_COLOR).encode(x=x, y="low:Q", y2="high:Q")
-    st.altair_chart((bars + errors).properties(height=240), use_container_width=True)
+    st.altair_chart((bars + errors).properties(height=240), width="stretch")
 
 
 def main() -> None:
