@@ -88,7 +88,7 @@ def test_message_has_the_state_analogs_from_before_the_holdout_and_the_rules(
     lines = text.splitlines()
     assert lines[0] == "₿ BTC 2026-12-05 18:00 UTC (19:00 UTC+1) - CONTEXT, not a signal"
     assert lines[1] == "44,394 · 3 h +3.4% · 24 h -11.5% · 7 d +1.0% · 30 d -40.0%"
-    assert lines[3].startswith("MVRV 1.00 (realized price 50,000) · funding +0.0066%")
+    assert lines[3].startswith("MVRV 1.00 (day D-2, realized price 50,000) · funding +0.0066%")
     assert "Expected move" not in text  # no risk mart in this warehouse
     analog = lines.index(next(x for x in lines if x.startswith("Most similar days")))
     assert lines[analog + 1] == "  2020-06-01: +1.0% / +12.3%, +0.3%"  # the twin first
@@ -112,7 +112,10 @@ def test_risk_lines_and_survivors(tmp_path: Path) -> None:
     run.mkdir()
     (run / "survivors.json").write_text(json.dumps([{"text": "BTC 1d v2: x -> long 7d"}]))
     _, text = bm.message(con, tmp_path)
-    assert "  4 h ±1.0%: long 9.9x / <1x, short 3.2x / 1.0x" in text
+    assert "Expected move (1 sigma) · leverage surviving 95 / 99 %:" in text
+    assert "  4 h ±1.0%: long 9.9x / <1x, short 3.2x / 1.0x" in text  # rounded down
+    assert "  14 d ±6.6%: long 9.9x / <1x, short 3.2x / 1.0x" in text  # sigma_event
+    assert "  incl. FOMC 11-06 19:00 (UTC) in the hold" in text
     assert text.splitlines()[-1].startswith("Rules: 1 survived the gates")
 
 
@@ -151,3 +154,29 @@ def test_main_sends_once_per_decision_and_never_a_stale_one(
     assert (out / "20261205T1800Z.txt").read_text(encoding="utf-8") == sent[0] + "\n"
     assert bm.main(args, clock=lambda: T + timedelta(hours=1)) == 99  # sent already
     assert len(sent) == 1
+
+
+def test_later_messages_of_the_day_leave_out_the_similar_days_and_crashes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warehouse = tmp_path / "w.duckdb"
+    con = connection(crash_now=True)
+    con.execute(f"attach '{warehouse.as_posix()}' as w; create schema w.marts")
+    for table in ("mart_btc_daily", "mart_btc_3h"):
+        con.execute(f"create table w.marts.{table} as select * from marts.{table}")
+    con.close()
+    sent: list[str] = []
+    from signals import notify
+
+    monkeypatch.setattr(notify, "send", sent.append)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "20261204T2100Z.txt").write_text("yesterday's last")
+    args = ["--warehouse", str(warehouse), "--out-dir", str(out), "--engine-dir", str(tmp_path)]
+    assert bm.main(args, clock=lambda: T + timedelta(minutes=10)) == 0
+    assert "Most similar days" in sent[0] and "Crashes" in sent[0]  # the day's first
+    (out / "20261205T1800Z.txt").rename(out / "20261205T1500Z.txt")  # as if 15:00 was sent
+    assert bm.main(args, clock=lambda: T + timedelta(minutes=10)) == 0
+    assert "Most similar days" not in sent[1] and "Crashes" not in sent[1]
+    assert sent[1].splitlines()[:4] == sent[0].splitlines()[:4]  # the state stays
+    assert sent[1].splitlines()[-1] == bm.NO_RULES

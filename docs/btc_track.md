@@ -357,7 +357,7 @@ to 1e-14 on every decision.
 CONTEXT, not a signal. Its parts:
 
 - state: price, 3 h / 24 h / 7 d / 30 d returns, vs SMA 200, drawdown from the 365-day
-  high, 30-day volatility; MVRV and realized price (read from day D-2), funding, open
+  high, 30-day volatility; MVRV and realized price (day D-2, so labelled), funding, open
   interest, premium;
 - expected move and the leverage a long or a short survives at 90 / 95 / 99 %
   (`mart_btc_risk`, events in the window included);
@@ -371,7 +371,9 @@ CONTEXT, not a signal. Its parts:
 
 The past compared with ends 31 days before the holdout, so no outcome inside it is read.
 One message per decision: `data/signals/btc/<T>.txt` is written after sending; a decision
-sent already, or older than 6 hours, is skipped. No candidates, forward clock or
+sent already, or older than 6 hours, is skipped. The first message of a UTC day is full; the
+later ones leave out the similar days and the crashes (they change once a day). The
+morning message's ₿ BTC block leaves the expected move and the leverage to this message. No candidates, forward clock or
 CANDIDATE / PAPER marks: they need a survivor.
 
 ## Stages

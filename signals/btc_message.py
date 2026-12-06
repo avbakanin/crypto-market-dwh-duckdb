@@ -7,9 +7,10 @@ Run from repo root after dbt (the DAG's btc_message task):
     python -m signals.btc_message [--no-telegram] [--nothing-new-exit-code N]
 
 One message per decision time T: data/signals/btc/<T>.txt is written after sending, and a T
-with its file is not sent again (nothing new). The past it compares with ends before the
-holdout (research.config.HOLDOUT_START): decisions whose 30 days of outcomes end before it,
-so the holdout stays unread.
+with its file is not sent again (nothing new). The first message of a UTC day is the full
+one; later ones that day leave out the similar days and the crashes. The past it compares
+with ends before the holdout (research.config.HOLDOUT_START): decisions whose 30 days of
+outcomes end before it, so the holdout stays unread.
 """
 
 from __future__ import annotations
@@ -79,7 +80,9 @@ def state_lines(hour: dict[str, Any], day: dict[str, Any]) -> list[str]:
     ]
     extra = []
     if day.get("mvrv") is not None:
-        extra.append(f"MVRV {day['mvrv']:.2f} (realized price {day['realized_price_usd']:,.0f})")
+        extra.append(
+            f"MVRV {day['mvrv']:.2f} (day D-2, realized price {day['realized_price_usd']:,.0f})"
+        )
     if hour.get("funding_last") is not None:
         extra.append(f"funding {hour['funding_last']:+.4%}")
     if hour.get("oi_chg_24h") is not None:
@@ -197,22 +200,35 @@ def rules_line(engine_dir: Path = ENGINE_DIR) -> str:
     return f"Rules: {len(survivors)} survived the gates, not wired as candidates yet: {names}"
 
 
-def message(con: duckdb.DuckDBPyConnection, engine_dir: Path = ENGINE_DIR) -> tuple[datetime, str]:
-    """(decision time, text) of the newest decision; LookupError without one."""
+def decision_time(hour: dict[str, Any]) -> datetime:
+    return datetime.fromisoformat(pd.Timestamp(hour["decision_time"]).isoformat()).astimezone(UTC)
+
+
+def message(
+    con: duckdb.DuckDBPyConnection, engine_dir: Path = ENGINE_DIR, full: bool = True
+) -> tuple[datetime, str]:
+    """(decision time, text) of the newest decision; LookupError without one. Not full: no
+    similar days nor crashes (they change once a day)."""
     found = latest(con)
     if found is None:
         raise LookupError("no BTC decision with its day's features")
     hour, day = found
-    moment = datetime.fromisoformat(pd.Timestamp(hour["decision_time"]).isoformat()).astimezone(UTC)
+    moment = decision_time(hour)
     from signals import notify
 
     lines = [f"₿ BTC {notify.local(moment)} - CONTEXT, not a signal", *state_lines(hour, day)]
     lines += btc.risk_lines(con)
-    past = pool(con)
-    lines += analog_lines(past, day)
-    lines += crash_lines(past, day)
+    if full:
+        past = pool(con)
+        lines += analog_lines(past, day)
+        lines += crash_lines(past, day)
     lines.append(rules_line(engine_dir))
     return moment, "\n".join(lines)
+
+
+def sent_today(out_dir: Path, moment: datetime) -> bool:
+    """Whether a message of the UTC day of `moment` was sent already."""
+    return any(out_dir.glob(f"{moment:%Y%m%d}T*Z.txt"))
 
 
 def out_path(out_dir: Path, moment: datetime) -> Path:
@@ -235,18 +251,23 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
 
     with engine.connect(args.warehouse) as con:
         con.execute("set search_path = 'marts'")
+        hour = marts.btc_latest(con, "3h")
+        if hour is None:
+            print("no BTC decision")
+            return args.nothing_new_exit_code
+        moment = decision_time(hour)
+        out = out_path(args.out_dir, moment)
+        if out.exists():
+            print(f"BTC message of {moment:%Y-%m-%d %H:%M} UTC is sent already")
+            return args.nothing_new_exit_code
+        if clock() - moment > timedelta(hours=6):
+            print(f"the newest BTC decision ({moment:%Y-%m-%d %H:%M} UTC) is stale: not sent")
+            return args.nothing_new_exit_code
         try:
-            moment, text = message(con, args.engine_dir)
+            moment, text = message(con, args.engine_dir, not sent_today(args.out_dir, moment))
         except LookupError as error:
             print(error)
             return args.nothing_new_exit_code
-    out = out_path(args.out_dir, moment)
-    if out.exists():
-        print(f"BTC message of {moment:%Y-%m-%d %H:%M} UTC is sent already")
-        return args.nothing_new_exit_code
-    if clock() - moment > timedelta(hours=6):
-        print(f"the newest BTC decision ({moment:%Y-%m-%d %H:%M} UTC) is stale: not sent")
-        return args.nothing_new_exit_code
     print(text)
     if not args.no_telegram:
         from signals import notify

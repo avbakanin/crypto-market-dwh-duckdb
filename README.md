@@ -68,7 +68,7 @@ Funding cold (shorts pay):
 | 📊 MONITOR | realized against promised, drift of the market against the history, late outcomes, missed days; 🚨 / ✅ go out separately when an alert appears or clears |
 | 📅 EVENTS | only on days with a FOMC decision, CPI, payrolls or Deribit expiry today or tomorrow: how much bigger the move usually is, direction with its interval, survival of a 10x position, paper positions held through it |
 | 🔎 CONTEXT | untested screens (funding extremes, open interest spikes, squeeze setups, top traders vs the crowd) |
-| ₿ BTC | after every run (every 3 hours): BTC's state, its expected move per hold (4 h .. 14 d, FOMC / CPI included) and the leverage a long or short survives with 95 / 99 % probability (calibrated out of sample), the most similar days before 2025-07 and what followed, past crashes when BTC falls hard; no BTC rule has passed its gates (docs/btc_track.md) |
+| ₿ BTC | after every run (every 3 hours): BTC's state, its expected move per hold (4 h .. 14 d, FOMC / CPI included) and the leverage a long or short survives with 95 / 99 % probability (calibrated out of sample), and, in the day's first message, the most similar days before 2025-07 and what followed, past crashes when BTC falls hard; no BTC rule has passed its gates (docs/btc_track.md) |
 | ❌ / ⚠️ | a failed task with its log tail; DQ warnings that grew; a dbt build over 15 minutes |
 
 ## Where it stands
@@ -264,7 +264,7 @@ about Binance, DuckDB, dbt, Airflow and Docker with its evidence.
 | Orchestration and alerts | Airflow 3.4.0 (LocalExecutor) in Docker Compose, Telegram bot, healthchecks.io |
 | Dashboard | Streamlit 1.67, DuckDB, Altair |
 | Questions in plain language | MCP 2.3 (stdio, read-only), Claude Desktop |
-| Quality of the code | pytest (805 tests + 81 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
+| Quality of the code | pytest (806 tests + 81 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
 
 ## Run it
 

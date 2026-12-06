@@ -85,7 +85,6 @@ def section(con: duckdb.DuckDBPyConnection, day: date) -> str | None:
         extra.append(f"funding 7 d {percent(latest['funding_7d'], signed=True)}")
     if extra:
         lines.append(" · ".join(extra))
-    lines += risk_lines(con)
     base = marts.btc_baseline(con, "1d", HORIZON)
     lines.append("Next 14 d after a decision since 2015, net of costs and funding:")
     lines.append(
