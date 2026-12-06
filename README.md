@@ -265,7 +265,7 @@ about Binance, DuckDB, dbt, Airflow and Docker with its evidence.
 | Orchestration and alerts | Airflow 3.4.0 (LocalExecutor) in Docker Compose, Telegram bot, healthchecks.io |
 | Dashboard | Streamlit 1.67, DuckDB, Altair |
 | Questions in plain language | MCP 2.3 (stdio, read-only), Claude Desktop |
-| Quality of the code | pytest (836 tests + 86 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
+| Quality of the code | pytest (853 tests + 86 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
 
 ## Run it
 
@@ -285,7 +285,8 @@ docker compose --profile dashboard up -d dashboard
    respect): `docker compose run --rm project python -m ingestion.extract_archive --backfill`.
 4. In the Airflow UI at http://127.0.0.1:8090 unpause `crypto_pipeline`. Each run
    extracts what is new, loads, builds, tests and exports; the 00:07 UTC run also decides
-   the day. The dashboard is at http://127.0.0.1:8502.
+   the day. The dashboard is at http://127.0.0.1:8502 (EN / RU switch at the top;
+   http://127.0.0.1:8502/?lang=ru opens it in Russian).
 5. Schedule the backup daily (Windows Task Scheduler, the local `.venv`):
    `python -m signals.backup` copies `data/signals` and `data/research`, which nothing can
    rebuild, to OneDrive; logs and models are copied once and never overwritten, the

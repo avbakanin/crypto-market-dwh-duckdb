@@ -3,6 +3,7 @@
 Run from the repo root: python -m streamlit run dashboard/app.py
 (MARTS_DIR overrides data/marts; in compose the service mounts it read-only.)
 The page only lays out what dashboard.data returns; the logic and its tests live there.
+Every text goes through i18n.t: English is the key, the Russian is in dashboard/i18n.py.
 """
 
 from __future__ import annotations
@@ -17,8 +18,9 @@ import duckdb
 import pandas as pd
 import streamlit as st
 
-from dashboard import data
+from dashboard import data, i18n
 from dashboard.data import PumpFilter, Snapshot
+from dashboard.i18n import t
 
 MARTS_DIR = Path(
     os.environ.get("MARTS_DIR", Path(__file__).resolve().parents[1] / "data" / "marts")
@@ -83,9 +85,18 @@ RATIO_NOTE = (
 MISSING = "–"  # a missing value in a table: Streamlit's default writes "None"
 
 
-def show_table(data: Any, **kwargs: Any) -> Any:
-    """st.dataframe with missing values shown as a dash."""
-    return st.dataframe(data, placeholder=MISSING, **kwargs)
+def show_table(frame: Any, column_config: dict[str, Any] | None = None, **kwargs: Any) -> Any:
+    """st.dataframe with missing values shown as a dash; in Russian, every shown column
+    without a label gets one from i18n (labels given here are already translated)."""
+    config = dict(column_config or {})
+    if i18n.language() != "en":
+        for column in kwargs.get("column_order") or list(frame.columns):
+            entry = config.get(column)
+            if entry is None:
+                config[column] = i18n.column(column)
+            elif isinstance(entry, dict) and not entry.get("label"):
+                config[column] = {**entry, "label": i18n.column(column)}
+    return st.dataframe(frame, placeholder=MISSING, column_config=config, **kwargs)
 
 
 def number(label: str, fmt: str | None = None) -> Any:
@@ -97,7 +108,7 @@ def moment(label: str) -> Any:
 
 
 def utc_text(moment: datetime | pd.Timestamp | None) -> str:
-    return "unknown" if moment is None else moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    return t("unknown") if moment is None else moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
 @st.cache_resource(max_entries=2, show_spinner=False)
@@ -106,25 +117,63 @@ def connection(directory: str) -> duckdb.DuckDBPyConnection:
     return data.open_snapshot(data.read_snapshot(Path(directory)))
 
 
+def title_bar() -> None:
+    """The title and the language switch; the choice stays in the URL (?lang=ru)."""
+    title, switch = st.columns([9, 1], vertical_alignment="center")
+    title.title(t("Crypto market signals"))
+    switch.radio(
+        "Language",
+        list(i18n.LANGUAGES),
+        format_func=i18n.LANGUAGES.__getitem__,
+        key=i18n.KEY,
+        horizontal=True,
+        label_visibility="collapsed",
+        on_change=i18n.remember,
+    )
+
+
 def header(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
-    st.title("Crypto market signals")
     st.caption(
-        "Binance USD-M perpetuals, the top-100 by turnover: a forward paper test of frozen "
-        "models, rule candidates from the hypothesis engine, their monitoring and the data "
-        "quality behind them. Pumps and Profile: the first study, 23 liquid coins hour by hour."
+        t(
+            "Binance USD-M perpetuals, the top-100 by turnover: a forward paper test of frozen "
+            "models, rule candidates from the hypothesis engine, their monitoring and the data "
+            "quality behind them. Pumps and Profile: the first study, 23 liquid coins hour by "
+            "hour."
+        )
     )
     as_of = data.data_as_of(con, snapshot)
     st.markdown(
-        f"Data as of **{utc_text(as_of)}** (end of the last hourly candle) · "
-        f"exported {utc_text(snapshot.exported_at)} · export `{snapshot.export_id}`"
+        t(
+            "Data as of **{as_of}** (end of the last hourly candle) · exported {exported} · "
+            "export `{export_id}`"
+        ).format(
+            as_of=utc_text(as_of),
+            exported=utc_text(snapshot.exported_at),
+            export_id=snapshot.export_id,
+        )
     )
     now = datetime.now(UTC)
     if data.is_stale(snapshot, now):
         hours = data.snapshot_age(snapshot, now).total_seconds() / 3600
         st.warning(
-            f"The export is {hours:.0f} hours old; the pipeline exports every 3 hours. "
-            "Check the crypto_pipeline DAG."
+            t(
+                "The export is {hours:.0f} hours old; the pipeline exports every 3 hours. "
+                "Check the crypto_pipeline DAG."
+            ).format(hours=hours)
         )
+
+
+def labelled(labels: dict[str, str], key: Any, tr: Any = t) -> Any:
+    """The translated label of a known key; anything else as it is."""
+    return tr(labels[key]) if key in labels else key
+
+
+def scope_label(scope: str) -> str:
+    return t(data.SCOPES.get(scope, scope))
+
+
+def scope_option(tr: Any) -> Any:
+    return lambda scope: tr(data.SCOPES.get(scope, scope))
 
 
 # --- pumps -------------------------------------------------------------------------------
@@ -133,28 +182,29 @@ def header(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
 def pumps_tab(con: duckdb.DuckDBPyConnection) -> None:
     dates = data.event_date_range(con)
     if dates is None:
-        st.info("No pump events in this export.")
+        st.info(t("No pump events in this export."))
         return
     symbols = data.symbol_options(con)
     counts = dict(zip(symbols["symbol"], symbols["events"], strict=True))
 
+    tr = i18n.translator()
     left, middle, right = st.columns([2, 3, 2])
     scope = left.radio(
-        "Scope", list(data.SCOPES), format_func=data.SCOPES.__getitem__, key="pumps_scope"
+        t("Scope"), list(data.SCOPES), format_func=scope_option(tr), key="pumps_scope"
     )
     chosen = middle.multiselect(
-        "Symbols (all when empty)",
+        t("Symbols (all when empty)"),
         symbols["symbol"].tolist(),
         format_func=lambda s: f"{s} ({counts[s]})",
     )
     picked = right.date_input(
-        "Event dates (UTC)", value=dates, min_value=dates[0], max_value=dates[1]
+        t("Event dates (UTC)"), value=dates, min_value=dates[0], max_value=dates[1]
     )
     left2, right2 = st.columns([3, 2])
-    min_rise = left2.slider("Minimum rise in the hour, %", 5.0, 25.0, 5.0, 0.5)
+    min_rise = left2.slider(t("Minimum rise in the hour, %"), 5.0, 25.0, 5.0, 0.5)
     exclude = right2.checkbox(
-        "Leave out events whose window overlaps the previous one of the coin",
-        help="Another event of the same coin less than 48 hours earlier.",
+        t("Leave out events whose window overlaps the previous one of the coin"),
+        help=t("Another event of the same coin less than 48 hours earlier."),
     )
     date_from, date_to = (picked[0], picked[-1]) if isinstance(picked, tuple) and picked else dates
 
@@ -171,21 +221,26 @@ def pumps_tab(con: duckdb.DuckDBPyConnection) -> None:
     )
     summary = data.pump_summary(events)
     cells = st.columns(5)
-    cells[0].metric("Events", summary["events"])
-    cells[1].metric("Days with events", summary["days"])
-    cells[2].metric("Coins", summary["symbols"])
-    cells[3].metric("Single coin / market", f"{summary['single_coin']} / {summary['multi_coin']}")
+    cells[0].metric(t("Events"), summary["events"])
+    cells[1].metric(t("Days with events"), summary["days"])
+    cells[2].metric(t("Coins"), summary["symbols"])
+    cells[3].metric(
+        t("Single coin / market"), f"{summary['single_coin']} / {summary['multi_coin']}"
+    )
     median = summary["median_return_1h"]
-    cells[4].metric("Median rise", "–" if median is None else f"{median:.1%}")
+    cells[4].metric(t("Median rise"), "–" if median is None else f"{median:.1%}")
     st.caption(
-        "Coins that rise in the same hour are one market move: days, not events, are the "
-        "independent observations."
+        t(
+            "Coins that rise in the same hour are one market move: days, not events, are the "
+            "independent observations."
+        )
     )
     if events.empty:
-        st.info("No events match the filters.")
+        st.info(t("No events match the filters."))
         return
 
     table = data.events_table(events)
+    table["scope_label"] = table["event_scope"].map(scope_label)
     timeline = (
         alt.Chart(table.assign(hour_utc=table["event_hour"].map(utc_text)))
         .mark_circle(size=80, opacity=0.85, stroke="white", strokeWidth=1)
@@ -197,21 +252,21 @@ def pumps_tab(con: duckdb.DuckDBPyConnection) -> None:
                 # One tick a month: the default weekly ticks repeat "Dec 2025" four times.
                 axis=alt.Axis(format="%b %Y", tickCount="month", labelOverlap=True),
             ),
-            y=alt.Y("return_1h:Q", title="Rise in the hour, %"),
+            y=alt.Y("return_1h:Q", title=t("Rise in the hour, %")),
             color=alt.Color(
                 "scope_label:N",
-                title="Scope",
+                title=t("Scope"),
                 scale=alt.Scale(
-                    domain=[data.SCOPES[s] for s in SCOPE_COLORS],
+                    domain=[scope_label(s) for s in SCOPE_COLORS],
                     range=list(SCOPE_COLORS.values()),
                 ),
                 legend=alt.Legend(orient="top"),
             ),
             tooltip=[
-                alt.Tooltip("hour_utc:N", title="Hour"),
-                alt.Tooltip("symbol:N", title="Coin"),
-                alt.Tooltip("return_1h:Q", title="Rise, %", format=".1f"),
-                alt.Tooltip("market_breadth:Q", title="Coins rising that hour"),
+                alt.Tooltip("hour_utc:N", title=t("Hour")),
+                alt.Tooltip("symbol:N", title=t("Coin")),
+                alt.Tooltip("return_1h:Q", title=t("Rise, %"), format=".1f"),
+                alt.Tooltip("market_breadth:Q", title=t("Coins rising that hour")),
             ],
         )
         .properties(height=260)
@@ -241,31 +296,33 @@ def pumps_tab(con: duckdb.DuckDBPyConnection) -> None:
             "overlaps_previous_event",
         ],
         column_config={
-            "event_hour": moment("Hour (UTC)"),
-            "symbol": "Coin",
-            "scope_label": "Scope",
-            "market_breadth": number("Coins that hour"),
-            "return_1h": number("Rise 1 h, %", "%.1f"),
-            "return_4h": number("Rise 4 h, %", "%.1f"),
-            "return_before": number("Price 24 h before, %", "%.1f"),
-            "return_after": number("Price 24 h after, %", "%.1f"),
-            "volume_ratio_before": number("Volume before, ×", "%.2f"),
-            "volume_ratio_event": number("Volume in the hour, ×", "%.2f"),
-            "volume_ratio_after": number("Volume after, ×", "%.2f"),
-            "open_interest_change_before": number("OI before, %", "%.1f"),
-            "open_interest_change_after": number("OI after, %", "%.1f"),
-            "funding_rate_8h_before": number("Funding before, bp/8 h", "%.2f"),
-            "episode_hours": number("Hours ≥ 5 %"),
-            "overlaps_previous_event": st.column_config.CheckboxColumn("Overlaps"),
+            "event_hour": moment(t("Hour (UTC)")),
+            "symbol": t("Coin"),
+            "scope_label": t("Scope"),
+            "market_breadth": number(t("Coins that hour")),
+            "return_1h": number(t("Rise 1 h, %"), "%.1f"),
+            "return_4h": number(t("Rise 4 h, %"), "%.1f"),
+            "return_before": number(t("Price 24 h before, %"), "%.1f"),
+            "return_after": number(t("Price 24 h after, %"), "%.1f"),
+            "volume_ratio_before": number(t("Volume before, ×"), "%.2f"),
+            "volume_ratio_event": number(t("Volume in the hour, ×"), "%.2f"),
+            "volume_ratio_after": number(t("Volume after, ×"), "%.2f"),
+            "open_interest_change_before": number(t("OI before, %"), "%.1f"),
+            "open_interest_change_after": number(t("OI after, %"), "%.1f"),
+            "funding_rate_8h_before": number(t("Funding before, bp/8 h"), "%.2f"),
+            "episode_hours": number(t("Hours ≥ 5 %")),
+            "overlaps_previous_event": st.column_config.CheckboxColumn(t("Overlaps")),
         },
     )
 
     st.caption(
-        "–: the window has no data there. Open interest starts on 2026-10-22, and events "
-        "at the edges of the history lack a full 24 hours before or after."
+        t(
+            "–: the window has no data there. Open interest starts on 2026-10-22, and events "
+            "at the edges of the history lack a full 24 hours before or after."
+        )
     )
 
-    st.subheader("One event, hour by hour")
+    st.subheader(t("One event, hour by hour"))
     labels = {
         event_id: f"{utc_text(hour)} · {symbol} · +{rise:.1f} %"
         for event_id, hour, symbol, rise in zip(
@@ -276,7 +333,7 @@ def pumps_tab(con: duckdb.DuckDBPyConnection) -> None:
             strict=True,
         )
     }
-    event_id = st.selectbox("Event", list(labels), format_func=labels.__getitem__)
+    event_id = st.selectbox(t("Event"), list(labels), format_func=labels.__getitem__)
     if event_id is not None:
         event_chart(data.event_window(con, event_id))
 
@@ -284,7 +341,9 @@ def pumps_tab(con: duckdb.DuckDBPyConnection) -> None:
 def event_chart(window: pd.DataFrame) -> None:
     """Price and volume of one event: two charts, one axis each."""
     window = window.assign(price=window["return_since_start"] * 100, volume=window["volume_ratio"])
-    x = alt.X("offset_hours:Q", title="Hours from the pump hour", scale=alt.Scale(domain=[-24, 24]))
+    x = alt.X(
+        "offset_hours:Q", title=t("Hours from the pump hour"), scale=alt.Scale(domain=[-24, 24])
+    )
     zero = (
         alt.Chart(pd.DataFrame({"offset_hours": [0]}))
         .mark_rule(color=CONTROL_COLOR, strokeDash=[2, 2])
@@ -295,9 +354,9 @@ def event_chart(window: pd.DataFrame) -> None:
         .mark_line(color=EVENT_COLOR, strokeWidth=2, point=alt.OverlayMarkDef(size=30))
         .encode(
             x=x,
-            y=alt.Y("price:Q", title="Price vs start, %"),
+            y=alt.Y("price:Q", title=t("Price vs start, %")),
             tooltip=[
-                alt.Tooltip("offset_hours:Q", title="Hour"),
+                alt.Tooltip("offset_hours:Q", title=t("Hour")),
                 alt.Tooltip("price:Q", title="%", format=".2f"),
             ],
         )
@@ -307,9 +366,9 @@ def event_chart(window: pd.DataFrame) -> None:
         .mark_bar(color=EVENT_COLOR, opacity=0.8, cornerRadiusTopLeft=2, cornerRadiusTopRight=2)
         .encode(
             x=x,
-            y=alt.Y("volume:Q", title="Volume vs 7-day baseline, ×"),
+            y=alt.Y("volume:Q", title=t("Volume vs 7-day baseline, ×")),
             tooltip=[
-                alt.Tooltip("offset_hours:Q", title="Hour"),
+                alt.Tooltip("offset_hours:Q", title=t("Hour")),
                 alt.Tooltip("volume:Q", title="×", format=".2f"),
             ],
         )
@@ -325,32 +384,34 @@ def event_chart(window: pd.DataFrame) -> None:
 def profile_tab(con: duckdb.DuckDBPyConnection) -> None:
     scopes, metrics = data.profile_options(con)
     if not metrics:
-        st.info("No profile in this export.")
+        st.info(t("No profile in this export."))
         return
+    tr = i18n.translator()
     left, right = st.columns([2, 3])
-    scope = left.radio(
-        "Events", scopes, format_func=lambda s: data.SCOPES.get(s, s), key="profile_scope"
+    scope = left.radio(t("Events"), scopes, format_func=scope_option(tr), key="profile_scope")
+    metric = right.selectbox(
+        t("Metric"), metrics, format_func=lambda m: metric_text(m, tr, "label")
     )
-    metric = right.selectbox("Metric", metrics, format_func=lambda m: data.metric_info(m).label)
-    info = data.metric_info(metric)
-    st.caption(info.description)
+    unit = metric_text(metric, t, "unit")
+    st.caption(metric_text(metric, t, "description"))
 
     profile = data.scaled_profile(data.pump_profile(con, scope, metric), metric)
     if profile.empty:
-        st.info("No values for this metric in this scope.")
+        st.info(t("No values for this metric in this scope."))
         return
     at_start = profile.loc[profile["offset_hours"] == 0]
     if not at_start.empty:
         st.markdown(
-            f"**{at_start['events'].iloc[0]} pump events** against "
-            f"{at_start['control_hours'].iloc[0]} ordinary hours of the same coins at "
-            "the pump hour; fewer at the edges of the history."
+            t(
+                "**{events} pump events** against {controls} ordinary hours of the same coins "
+                "at the pump hour; fewer at the edges of the history."
+            ).format(events=at_start["events"].iloc[0], controls=at_start["control_hours"].iloc[0])
         )
-    profile_chart(profile, info)
+    profile_chart(profile, metric_text(metric, t, "label"), unit)
 
     note = RATIO_NOTE if "_ratio_" in metric else NOTES.get(metric)
     if note:
-        st.info(note)
+        st.info(t(note))
 
     show_table(
         data.profile_highlights(profile),
@@ -366,33 +427,44 @@ def profile_tab(con: duckdb.DuckDBPyConnection) -> None:
             "median_excess",
         ],
         column_config={
-            "offset_hours": number("Hour"),
-            "events": number("Events"),
-            "event_median": number(f"Event median, {info.unit}", "%.2f"),
-            "event_p25": number("25th pct", "%.2f"),
-            "event_p75": number("75th pct", "%.2f"),
-            "control_median": number(f"Ordinary hours, {info.unit}", "%.2f"),
-            "median_excess": number("Median excess", "%.2f"),
+            "offset_hours": number(t("Hour")),
+            "events": number(t("Events")),
+            "event_median": number(t("Event median, {unit}").format(unit=unit), "%.2f"),
+            "event_p25": number(t("25th pct"), "%.2f"),
+            "event_p75": number(t("75th pct"), "%.2f"),
+            "control_median": number(t("Ordinary hours, {unit}").format(unit=unit), "%.2f"),
+            "median_excess": number(t("Median excess"), "%.2f"),
         },
     )
     st.caption(
-        "Median excess: the median over events of (event value − the median of its own "
-        "ordinary hours). Hour 0 is the pump hour; values are at the end of each hour."
+        t(
+            "Median excess: the median over events of (event value − the median of its own "
+            "ordinary hours). Hour 0 is the pump hour; values are at the end of each hour."
+        )
     )
 
 
-def profile_chart(profile: pd.DataFrame, info: data.Metric) -> None:
+def metric_text(metric: str, tr: Any, part: str) -> str:
+    """A known metric's text translated; a metric new to the dashboard as it is."""
+    text = getattr(data.metric_info(metric), part)
+    return tr(text) if metric in data.METRICS else text
+
+
+def profile_chart(profile: pd.DataFrame, label: str, unit: str) -> None:
+    event_series, control_series = t("Pump events (median)"), t("Ordinary hours (median)")
     series = pd.concat(
         [
-            profile.assign(series="Pump events (median)", value=profile["event_median"]),
-            profile.assign(series="Ordinary hours (median)", value=profile["control_median"]),
+            profile.assign(series=event_series, value=profile["event_median"]),
+            profile.assign(series=control_series, value=profile["control_median"]),
         ]
     )
-    x = alt.X("offset_hours:Q", title="Hours from the pump hour", scale=alt.Scale(domain=[-24, 24]))
+    x = alt.X(
+        "offset_hours:Q", title=t("Hours from the pump hour"), scale=alt.Scale(domain=[-24, 24])
+    )
     band = (
         alt.Chart(profile)
         .mark_area(color=EVENT_COLOR, opacity=0.15)
-        .encode(x=x, y=alt.Y("event_p25:Q", title=f"{info.label}, {info.unit}"), y2="event_p75:Q")
+        .encode(x=x, y=alt.Y("event_p25:Q", title=f"{label}, {unit}"), y2="event_p75:Q")
     )
     lines = (
         alt.Chart(series)
@@ -404,17 +476,14 @@ def profile_chart(profile: pd.DataFrame, info: data.Metric) -> None:
                 "series:N",
                 title=None,
                 scale=alt.Scale(
-                    domain=["Pump events (median)", "Ordinary hours (median)"],
+                    domain=[event_series, control_series],
                     range=[EVENT_COLOR, CONTROL_COLOR],
                 ),
                 legend=alt.Legend(orient="top"),
             ),
             strokeDash=alt.StrokeDash(
                 "series:N",
-                scale=alt.Scale(
-                    domain=["Pump events (median)", "Ordinary hours (median)"],
-                    range=[[1, 0], [5, 3]],
-                ),
+                scale=alt.Scale(domain=[event_series, control_series], range=[[1, 0], [5, 3]]),
                 legend=None,
             ),
         )
@@ -429,12 +498,12 @@ def profile_chart(profile: pd.DataFrame, info: data.Metric) -> None:
             x=x,
             opacity=alt.condition(hover, alt.value(0.6), alt.value(0)),
             tooltip=[
-                alt.Tooltip("offset_hours:Q", title="Hour"),
-                alt.Tooltip("events:Q", title="Events"),
-                alt.Tooltip("event_median:Q", title="Event median", format=".2f"),
-                alt.Tooltip("event_p25:Q", title="25th pct", format=".2f"),
-                alt.Tooltip("event_p75:Q", title="75th pct", format=".2f"),
-                alt.Tooltip("control_median:Q", title="Ordinary hours", format=".2f"),
+                alt.Tooltip("offset_hours:Q", title=t("Hour")),
+                alt.Tooltip("events:Q", title=t("Events")),
+                alt.Tooltip("event_median:Q", title=t("Event median"), format=".2f"),
+                alt.Tooltip("event_p25:Q", title=t("25th pct"), format=".2f"),
+                alt.Tooltip("event_p75:Q", title=t("75th pct"), format=".2f"),
+                alt.Tooltip("control_median:Q", title=t("Ordinary hours"), format=".2f"),
             ],
         )
         .add_params(hover)
@@ -445,7 +514,7 @@ def profile_chart(profile: pd.DataFrame, info: data.Metric) -> None:
         .encode(x=x)
     )
     st.altair_chart((band + lines + zero + points).properties(height=340), width="stretch")
-    st.caption("Band: the middle half of the events (25th to 75th percentile).")
+    st.caption(t("Band: the middle half of the events (25th to 75th percentile)."))
 
 
 # --- data quality ------------------------------------------------------------------------
@@ -454,66 +523,71 @@ def profile_chart(profile: pd.DataFrame, info: data.Metric) -> None:
 def dq_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     build = data.latest_build(con)
     if build is None:
-        st.info("No dbt build in the DQ log of this export.")
+        st.info(t("No dbt build in the DQ log of this export."))
     else:
-        st.markdown(f"Newest dbt build: **{utc_text(build['run_started_at'])}**")
+        st.markdown(
+            t("Newest dbt build: **{moment}**").format(moment=utc_text(build["run_started_at"]))
+        )
         cells = st.columns(4)
-        cells[0].metric("Checks", build["checks"])
-        cells[1].metric("✅ Passed", build["passed"])
-        cells[2].metric("⚠️ Warnings", build["warned"])
-        cells[3].metric("❌ Failed", build["failed"])
+        cells[0].metric(t("Checks"), build["checks"])
+        cells[1].metric(t("✅ Passed"), build["passed"])
+        cells[2].metric(t("⚠️ Warnings"), build["warned"])
+        cells[3].metric(t("❌ Failed"), build["failed"])
     st.caption(
-        "Stop checks protect the marts: one failing stops the pipeline before the export. "
-        "Warn checks describe the source (gaps Binance never filled, outliers) and are kept "
-        "as findings in the warehouse's dq schema."
+        t(
+            "Stop checks protect the marts: one failing stops the pipeline before the export. "
+            "Warn checks describe the source (gaps Binance never filled, outliers) and are kept "
+            "as findings in the warehouse's dq schema."
+        )
     )
 
     coverage = data.coverage(con, snapshot)
-    st.subheader("Coverage")
+    st.subheader(t("Coverage"))
     if coverage is None:
-        st.info("This export predates the coverage table (dq_data_coverage).")
+        st.info(t("This export predates the coverage table (dq_data_coverage)."))
     else:
         show_table(
             coverage,
             hide_index=True,
             width="stretch",
             column_config={
-                "scope": "Scope",
-                "dataset": "Dataset",
-                "row_count": number("Rows"),
-                "symbol_count": number("Symbols"),
-                "data_from": moment("From (UTC)"),
-                "data_to": moment("To (UTC)"),
-                "latest_batch_id": "Newest batch",
-                "hours_behind_export": number("Hours before the export", "%.1f"),
+                "scope": t("Scope"),
+                "dataset": t("Dataset"),
+                "row_count": number(t("Rows")),
+                "symbol_count": number(t("Symbols")),
+                "data_from": moment(t("From (UTC)")),
+                "data_to": moment(t("To (UTC)")),
+                "latest_batch_id": t("Newest batch"),
+                "hours_behind_export": number(t("Hours before the export"), "%.1f"),
             },
         )
 
     checks = data.check_status(con)
-    checks = checks.assign(status=checks["status"].map(lambda s: STATUS_LABELS.get(s, s)))
+    passed = t(STATUS_LABELS["pass"])
+    checks = checks.assign(status=checks["status"].map(lambda s: labelled(STATUS_LABELS, s)))
     # The newest build's problems: a check gone from the project keeps its last result.
-    problems = checks[(checks["status"] != STATUS_LABELS["pass"]) & checks["in_latest_build"]]
-    st.subheader("Checks that need a look" if not problems.empty else "All checks pass")
+    problems = checks[(checks["status"] != passed) & checks["in_latest_build"]]
+    st.subheader(t("Checks that need a look") if not problems.empty else t("All checks pass"))
     check_columns = {
-        "check_label": "Check",
-        "status": "Status",
-        "failures": number("Rows found"),
-        "severity": "Severity",
-        "model_name": "Model",
-        "failures_relation": "Findings table",
-        "check_type": "Type",
-        "logged_at": moment("Logged (UTC)"),
-        "in_latest_build": st.column_config.CheckboxColumn("In newest build"),
+        "check_label": t("Check"),
+        "status": t("Status"),
+        "failures": number(t("Rows found")),
+        "severity": t("Severity"),
+        "model_name": t("Model"),
+        "failures_relation": t("Findings table"),
+        "check_type": t("Type"),
+        "logged_at": moment(t("Logged (UTC)")),
+        "in_latest_build": st.column_config.CheckboxColumn(t("In newest build")),
     }
     if not problems.empty:
         show_table(problems, hide_index=True, width="stretch", column_config=check_columns)
-    with st.expander(f"All {len(checks)} checks, latest result of each"):
+    with st.expander(t("All {count} checks, latest result of each").format(count=len(checks))):
         show_table(checks, hide_index=True, width="stretch", column_config=check_columns)
 
-    st.subheader("Warn findings over time")
+    st.subheader(t("Warn findings over time"))
     history = data.warn_history(con)
     if history.empty:
-        st.info("No warn check has found anything so far.")
+        st.info(t("No warn check has found anything so far."))
         return
     labels = sorted(history["check_label"].unique())
     chart = (
@@ -522,11 +596,11 @@ def dq_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         .encode(
             x=alt.X(
                 "run_started_at:T",
-                title="dbt build, UTC",
+                title=t("dbt build, UTC"),
                 scale=UTC_SCALE,
                 axis=alt.Axis(format="%d %b %H:%M"),
             ),
-            y=alt.Y("failures:Q", title="Rows found"),
+            y=alt.Y("failures:Q", title=t("Rows found")),
             color=alt.Color(
                 "check_label:N",
                 title=None,
@@ -534,9 +608,9 @@ def dq_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
                 legend=alt.Legend(orient="top"),
             ),
             tooltip=[
-                alt.Tooltip("build_utc:N", title="Build"),
-                alt.Tooltip("check_label:N", title="Check"),
-                alt.Tooltip("failures:Q", title="Rows found"),
+                alt.Tooltip("build_utc:N", title=t("Build")),
+                alt.Tooltip("check_label:N", title=t("Check")),
+                alt.Tooltip("failures:Q", title=t("Rows found")),
             ],
         )
         .properties(height=260)
@@ -547,46 +621,42 @@ def dq_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
 # --- forward test ------------------------------------------------------------------------
 
 
+def percent_columns(*columns: str) -> dict[str, Any]:
+    return {c: st.column_config.NumberColumn(format="percent") for c in columns}
+
+
 def signals_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     st.caption(
-        "Forward test of the signal versions registered on 2026-11-28 (docs/forward_test.md): "
-        "decided at 00:07 UTC from the closed day, entered at 01:00 UTC, logged before the "
-        "entry in a chained, append-only log. A paper test until a version runs 183 days with "
-        "100 closed trades and a 95 % interval above 0: not a confirmed signal."
+        t(
+            "Forward test of the signal versions registered on 2026-11-28 "
+            "(docs/forward_test.md): decided at 00:07 UTC from the closed day, entered at "
+            "01:00 UTC, logged before the entry in a chained, append-only log. A paper test "
+            "until a version runs 183 days with 100 closed trades and a 95 % interval above 0: "
+            "not a confirmed signal."
+        )
     )
     performance = data.signal_performance(con, snapshot)
     log = data.signal_log(con, snapshot)
     if performance is None or log is None:
-        st.info("This export has no forward-test tables yet.")
+        st.info(t("This export has no forward-test tables yet."))
         return
-    st.subheader("Results per version")
+    st.subheader(t("Results per version"))
     show_table(
         performance,
         hide_index=True,
-        column_config={
-            c: st.column_config.NumberColumn(format="percent")
-            for c in (
-                "hit_rate",
-                "mean_net",
-                "ci_low",
-                "ci_high",
-                "mean_excess",
-                "survive_3x_share",
-                "worst_net",
-            )
-        },  # fmt: skip
-    )
-    st.subheader("Decisions")
+        column_config=percent_columns(
+            "hit_rate", "mean_net", "ci_low", "ci_high", "mean_excess", "survive_3x_share",
+            "worst_net",
+        ),
+    )  # fmt: skip
+    st.subheader(t("Decisions"))
     if log.empty:
-        st.info("Nothing logged yet: the first decision day is 2026-11-29.")
+        st.info(t("Nothing logged yet: the first decision day is 2026-11-29."))
         return
     show_table(
         log,
         hide_index=True,
-        column_config={
-            c: st.column_config.NumberColumn(format="percent")
-            for c in ("stop_loss", "net_return", "mae", "excess_return")
-        },
+        column_config=percent_columns("stop_loss", "net_return", "mae", "excess_return"),
     )
 
 
@@ -595,115 +665,98 @@ def signals_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
 
 def candidates_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     st.caption(
-        "Hypothesis engine (docs/hypothesis_engine.md): simple rules through gates 1-5 on the "
-        "history, weekly; survivors are followed as CANDIDATES in a paper record (entries "
-        "logged before 01:00 UTC, chained). Gate 6 needs 60 trade days (decision days with "
-        "closed entries), 183 days and P(edge > 0) >= 0.95 on the prior and on the forward record "
-        "alone; a rule becomes a signal only by "
-        "the owner's confirmation."
+        t(
+            "Hypothesis engine (docs/hypothesis_engine.md): simple rules through gates 1-5 on "
+            "the history, weekly; survivors are followed as CANDIDATES in a paper record "
+            "(entries logged before 01:00 UTC, chained). Gate 6 needs 60 trade days (decision "
+            "days with closed entries), 183 days and P(edge > 0) >= 0.95 on the prior and on "
+            "the forward record alone; a rule becomes a signal only by the owner's "
+            "confirmation."
+        )
     )
     funnel = data.hypothesis_funnel(con, snapshot)
     status = data.candidate_status(con, snapshot)
     if funnel is None or status is None:
-        st.info("This export has no hypothesis-engine tables yet.")
+        st.info(t("This export has no hypothesis-engine tables yet."))
         return
-    st.subheader("Funnel")
+    st.subheader(t("Funnel"))
+    if i18n.language() != "en":
+        funnel = funnel.assign(stage=funnel["stage"].map(i18n.value))
     show_table(funnel, hide_index=True)
-    st.subheader("Candidates")
-    percent = st.column_config.NumberColumn(format="percent")
+    st.subheader(t("Candidates"))
     show_table(
         status,
         hide_index=True,
-        column_config={
-            c: percent
-            for c in (
-                "post_p_edge",
-                "forward_p_edge",
-                "post_p_hit",
-                "post_mean_net",
-                "realized_mean_net",
-                "realized_hit_rate",
-                "history_mean_net",
-                "history_hit_rate",
-                "history_mean_excess",
-            )
-        },  # fmt: skip
-    )
+        column_config=percent_columns(
+            "post_p_edge", "forward_p_edge", "post_p_hit", "post_mean_net", "realized_mean_net",
+            "realized_hit_rate", "history_mean_net", "history_hit_rate", "history_mean_excess",
+        ),
+    )  # fmt: skip
     calibration = data.candidate_calibration(con, snapshot)
-    st.subheader("Calibration of the quoted hit probability")
+    st.subheader(t("Calibration of the quoted hit probability"))
     if calibration is None or calibration.empty:
-        st.info("No closed entry yet: the first outcomes come a horizon after the first entry.")
+        st.info(t("No closed entry yet: the first outcomes come a horizon after the first entry."))
     else:
         show_table(
             calibration,
             hide_index=True,
-            column_config={
-                c: percent
-                for c in (
-                    "p_hit_bin",
-                    "predicted_hit_rate",
-                    "realized_hit_rate",
-                    "ci_low",
-                    "ci_high",
-                )
-            },
+            column_config=percent_columns(
+                "p_hit_bin", "predicted_hit_rate", "realized_hit_rate", "ci_low", "ci_high"
+            ),
         )
     entries = data.candidate_entries(con, snapshot)
     if entries is not None and not entries.empty:
-        st.subheader("Entries")
+        st.subheader(t("Entries"))
         show_table(
             entries,
             hide_index=True,
-            column_config={c: percent for c in ("p_edge", "p_hit", "net_return", "mae", "mfe")},
+            column_config=percent_columns("p_edge", "p_hit", "net_return", "mae", "mfe"),
         )
 
 
 def monitor_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     st.caption(
-        "Monitoring of the paper test and the candidates (signals/monitor.py), each morning: "
-        "realized net against the prediction (the model's score; the expected net logged "
-        "with a candidate's entry), drift of the decision days against the history the "
-        "estimate comes from, outcomes late more than 4 days after their exit, missed days. "
-        "Alerts go to Telegram when they appear and when they clear."
+        t(
+            "Monitoring of the paper test and the candidates (signals/monitor.py), each "
+            "morning: realized net against the prediction (the model's score; the expected net "
+            "logged with a candidate's entry), drift of the decision days against the history "
+            "the estimate comes from, outcomes late more than 4 days after their exit, missed "
+            "days. Alerts go to Telegram when they appear and when they clear."
+        )
     )
     subjects = data.monitor_subjects(con, snapshot)
     drift = data.monitor_drift(con, snapshot)
     found = data.monitor_alerts(con, snapshot)
     if subjects is None or drift is None or found is None:
-        st.info("This export has no monitor tables yet.")
+        st.info(t("This export has no monitor tables yet."))
         return
     if subjects.empty:
-        st.info("The monitor has not run yet: it runs with the morning message.")
+        st.info(t("The monitor has not run yet: it runs with the morning message."))
         return
-    st.subheader("Alerts")
+    st.subheader(t("Alerts"))
     if found.empty:
-        st.success("No alert in force.")
+        st.success(t("No alert in force."))
+    # The alert texts come from signals/monitor.py, in English, as Telegram gets them.
     for kind, text in zip(found["alert_kind"], found["alert_text"], strict=True):
         st.warning(f"{kind}: {text}")
-    percent = st.column_config.NumberColumn(format="percent")
-    st.subheader("Calibration, lag and missed days")
+    st.subheader(t("Calibration, lag and missed days"))
     show_table(
         subjects,
         hide_index=True,
-        column_config={
-            c: percent
-            for c in (
-                "predicted_net",
-                "realized_net",
-                "ci_low",
-                "ci_high",
-                "predicted_hit_rate",
-                "realized_hit_rate",
-            )
-        },  # fmt: skip
-    )
-    st.subheader("Drift of the decision days")
+        column_config=percent_columns(
+            "predicted_net", "realized_net", "ci_low", "ci_high", "predicted_hit_rate",
+            "realized_hit_rate",
+        ),
+    )  # fmt: skip
+    st.subheader(t("Drift of the decision days"))
     st.caption(
-        "Alert: at least 20 decision days, a reference of at least 100 days, and 15 % of the "
-        "days outside its p1-p99 (2 % expected). PSI and KS are shown only: few days make "
-        "them large without drift."
+        t(
+            "Alert: at least 20 decision days, a reference of at least 100 days, and 15 % of "
+            "the days outside its p1-p99 (2 % expected). PSI and KS are shown only: few days "
+            "make them large without drift."
+        )
     )
-    show_table(drift, hide_index=True, column_config={"out_share": percent})
+    show_table(drift, hide_index=True, column_config=percent_columns("out_share"))
 
 
 GROUP_LABELS = {
@@ -717,6 +770,12 @@ GROUP_LABELS = {
     "quarterly": "quarterly",
     "monthly": "monthly",
 }
+GROUPING_LABELS = {
+    "all": "all events",
+    "yields": "2y yield move",
+    "decision": "rate decision",
+    "detail": "quarterly / monthly",
+}
 EVENT_NAMES = {
     "FOMC": "FOMC rate decision",
     "CPI": "US CPI",
@@ -725,35 +784,47 @@ EVENT_NAMES = {
 }
 
 
+def group_label(group: Any) -> Any:
+    return labelled(GROUP_LABELS, group)
+
+
 def events_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     st.caption(
-        "US macro events (FOMC, CPI, NFP) and Deribit option expiries since 2020 with what "
-        "followed them (docs/events.md). Size of the move against the same hours of 30 "
-        "ordinary weekdays before each event; direction with the median's 95 % interval "
-        "(from 10 events); survival of a 10x position over 24 hours. Surprise = the 2-year "
-        "yield's move over the release day (no consensus forecast is free). Context, not a "
-        "signal: few events, and the windows of an 08:30 release open 30 minutes before it."
+        t(
+            "US macro events (FOMC, CPI, NFP) and Deribit option expiries since 2020 with what "
+            "followed them (docs/events.md). Size of the move against the same hours of 30 "
+            "ordinary weekdays before each event; direction with the median's 95 % interval "
+            "(from 10 events); survival of a 10x position over 24 hours. Surprise = the 2-year "
+            "yield's move over the release day (no consensus forecast is free). Context, not a "
+            "signal: few events, and the windows of an 08:30 release open 30 minutes before it."
+        )
     )
     if not data.has_events(snapshot):
-        st.info("This export has no event tables yet.")
+        st.info(t("This export has no event tables yet."))
         return
     now = datetime.now(UTC)
-    st.subheader("Next 45 days")
+    st.subheader(t("Next 45 days"))
     upcoming = data.upcoming_events(con, now)
-    upcoming["event_type"] = upcoming["event_type"].map(lambda k: EVENT_NAMES.get(k, k))
+    upcoming["event_type"] = upcoming["event_type"].map(lambda k: labelled(EVENT_NAMES, k))
+    upcoming["detail"] = upcoming["detail"].map(group_label)
     show_table(upcoming, hide_index=True, column_config={"event_time_utc": moment("UTC")})
 
+    tr = i18n.translator()
     left, middle, right = st.columns(3)
-    kind = left.selectbox("Event", data.EVENT_TYPES, format_func=lambda k: EVENT_NAMES[k])
-    symbol = middle.radio("Contract", data.EVENT_SYMBOLS, horizontal=True)
-    grouping = right.selectbox("Split by", data.EVENT_GROUPINGS[kind])
+    kind = left.selectbox(t("Event"), data.EVENT_TYPES, format_func=lambda k: tr(EVENT_NAMES[k]))
+    symbol = middle.radio(t("Contract"), data.EVENT_SYMBOLS, horizontal=True)
+    grouping = right.selectbox(
+        t("Split by"),
+        data.EVENT_GROUPINGS[kind],
+        format_func=lambda g: labelled(GROUPING_LABELS, g, tr),
+    )
 
     percent = st.column_config.NumberColumn(format="percent")
     ratio = st.column_config.NumberColumn(format="%.1f×")
     summary = data.event_summary(con, kind, symbol)
     summary = summary.loc[summary["grouping"].isin(["all", grouping])]
-    summary["group_value"] = summary["group_value"].map(lambda g: GROUP_LABELS.get(g, g))
-    st.subheader("What usually happened")
+    summary["group_value"] = summary["group_value"].map(group_label)
+    st.subheader(t("What usually happened"))
     shown = [
         "group_value", "n_events", "ratio_abs_ret_4h", "abs_ret_4h", "base_abs_ret_4h",
         "ratio_abs_ret_24h", "up_share_24h", "ret_24h", "ret_24h_low", "ret_24h_high",
@@ -768,25 +839,24 @@ def events_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     if not path.empty:
         path_chart(path)
 
-    st.subheader("History")
+    st.subheader(t("History"))
     history = data.event_history(con, kind, symbol, now)
+    history["detail"] = history["detail"].map(group_label)
     show_table(
         history,
         hide_index=True,
         column_config={"event_time_utc": moment("UTC")}
-        | {c: percent for c in ("ret_pre_24h", "ret_1h", "ret_4h", "ret_24h", "ret_72h",
-                                "range_24h")},
-    )  # fmt: skip
+        | percent_columns("ret_pre_24h", "ret_1h", "ret_4h", "ret_24h", "ret_72h", "range_24h"),
+    )
 
 
 def path_chart(path: pd.DataFrame) -> None:
     """Median path from the anchor, one line per group."""
-    path = path.assign(
-        median=path["median_ret"] * 100,
-        group=path["group_value"].map(lambda g: GROUP_LABELS.get(g, g)),
-    )
+    path = path.assign(median=path["median_ret"] * 100, group=path["group_value"].map(group_label))
     x = alt.X(
-        "offset_hours:Q", title="Hours from the event's hour", scale=alt.Scale(domain=[-24, 72])
+        "offset_hours:Q",
+        title=t("Hours from the event's hour"),
+        scale=alt.Scale(domain=[-24, 72]),
     )
     rules = (
         alt.Chart(pd.DataFrame({"offset_hours": [0]}))
@@ -798,13 +868,13 @@ def path_chart(path: pd.DataFrame) -> None:
         .mark_line(strokeWidth=2)
         .encode(
             x=x,
-            y=alt.Y("median:Q", title="Median price vs the event hour's open, %"),
+            y=alt.Y("median:Q", title=t("Median price vs the event hour's open, %")),
             color=alt.Color("group:N", title=None, legend=alt.Legend(orient="top")),
             tooltip=[
-                alt.Tooltip("group:N", title="Group"),
-                alt.Tooltip("offset_hours:Q", title="Hour"),
+                alt.Tooltip("group:N", title=t("Group")),
+                alt.Tooltip("offset_hours:Q", title=t("Hour")),
                 alt.Tooltip("median:Q", title="%", format=".2f"),
-                alt.Tooltip("events:Q", title="Events"),
+                alt.Tooltip("events:Q", title=t("Events")),
             ],
         )
     )
@@ -820,25 +890,30 @@ BTC_HORIZON_LABELS = {
 
 def btc_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     st.caption(
-        "BTCUSDT perpetual alone, ten years of hourly history (Bitstamp 2015, Binance spot "
-        "2017, the perpetual from 2020, spliced: docs/btc_track.md). Outcomes are net of "
-        "14 bps and of funding (from 2020), entry at the open of the hour after the decision. "
-        "Context, not a signal: the quintiles are of the whole history, neighbouring "
-        "outcomes overlap, and with ~40 features some quintile always looks good by chance."
+        t(
+            "BTCUSDT perpetual alone, ten years of hourly history (Bitstamp 2015, Binance spot "
+            "2017, the perpetual from 2020, spliced: docs/btc_track.md). Outcomes are net of "
+            "14 bps and of funding (from 2020), entry at the open of the hour after the "
+            "decision. Context, not a signal: the quintiles are of the whole history, "
+            "neighbouring outcomes overlap, and with ~40 features some quintile always looks "
+            "good by chance."
+        )
     )
     if not data.has_btc(snapshot):
-        st.info("This export has no BTC tables yet.")
+        st.info(t("This export has no BTC tables yet."))
         return
     day = data.btc_latest(con, "1d")
     hour = data.btc_latest(con, "3h")
     if day is None or hour is None:
-        st.info("No BTC decision yet.")
+        st.info(t("No BTC decision yet."))
         return
     cols = st.columns(8)
     cols[0].metric(
         "BTC",
         f"{hour['close_price']:,.0f}",
-        help=f"Close of {utc_text(hour['decision_time'] - pd.Timedelta(hours=1))}",
+        help=t("Close of {moment}").format(
+            moment=utc_text(hour["decision_time"] - pd.Timedelta(hours=1))
+        ),
     )
     for col, label, value in (
         (cols[1], "24 h", hour["ret_24h"]),
@@ -847,9 +922,9 @@ def btc_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         (cols[4], "from 365 d high", day["drawdown_365d"]),
         (cols[5], "funding 7 d", day["funding_7d"]),
     ):
-        col.metric(label, MISSING if value is None else f"{value:+.2%}")
+        col.metric(t(label), MISSING if value is None else f"{value:+.2%}")
     rv = day["rv_30d"]
-    cols[6].metric("vol 30 d, a year", MISSING if rv is None else f"{rv * 365**0.5:.0%}")
+    cols[6].metric(t("vol 30 d, a year"), MISSING if rv is None else f"{rv * 365**0.5:.0%}")
     cols[7].metric("DVOL", MISSING if day["dvol_btc"] is None else f"{day['dvol_btc']:.0f}")
 
     if data.has_btc_risk(snapshot):
@@ -857,27 +932,38 @@ def btc_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
 
     btc_price_chart(data.btc_price_history(con))
 
+    tr = i18n.translator()
     left, right = st.columns(2)
     cadence = left.radio(
-        "Decision", list(BTC_CADENCES), format_func=lambda c: BTC_CADENCES[c], horizontal=True
-    )
+        t("Decision"), list(BTC_CADENCES), format_func=lambda c: tr(BTC_CADENCES[c]),
+        horizontal=True,
+    )  # fmt: skip
     horizon = right.selectbox(
-        "Hold", data.BTC_HORIZONS[cadence], index=len(data.BTC_HORIZONS[cadence]) - 1,
-        format_func=lambda h: BTC_HORIZON_LABELS[h],
+        t("Hold"), data.BTC_HORIZONS[cadence], index=len(data.BTC_HORIZONS[cadence]) - 1,
+        format_func=lambda h: tr(BTC_HORIZON_LABELS[h]),
     )  # fmt: skip
     base = data.btc_baseline(con, cadence, horizon)
-    st.subheader("History in this situation")
+    st.subheader(t("History in this situation"))
     st.markdown(
-        f"Every decision since 2015 ({base['n']:,.0f}): always long **{base['mean_long']:+.2%}** "
-        f"(wins {base['hit_long']:.0%}), always short **{base['mean_short']:+.2%}**; "
-        f"the worst 10 % of longs went {base['mae_long_p10']:.1%} against, of shorts "
-        f"{base['mae_short_p10']:.1%}. Below, per feature, the decisions in the quintile it "
-        "is in now."
+        t(
+            "Every decision since 2015 ({n:,.0f}): always long **{mean_long:+.2%}** (wins "
+            "{hit_long:.0%}), always short **{mean_short:+.2%}**; the worst 10 % of longs went "
+            "{mae_long_p10:.1%} against, of shorts {mae_short_p10:.1%}. Below, per feature, "
+            "the decisions in the quintile it is in now."
+        ).format(
+            n=base["n"],
+            mean_long=base["mean_long"],
+            hit_long=base["hit_long"],
+            mean_short=base["mean_short"],
+            mae_long_p10=base["mae_long_p10"],
+            mae_short_p10=base["mae_short_p10"],
+        )
     )
     situation = data.btc_situation(con, cadence, horizon)
     if not situation.empty:
         situation["vs_always_long"] = situation["mean_long"] - situation["feature_mean_long"]
         situation = situation.sort_values("vs_always_long", key=lambda c: c.abs(), ascending=False)
+        situation["label"] = situation["label"].map(t)
         percent = st.column_config.NumberColumn(format="percent")
         lev = st.column_config.NumberColumn(format="%.1f×")
         shown = [
@@ -888,37 +974,41 @@ def btc_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
             situation[shown],
             hide_index=True,
             column_config={
-                "label": "feature",
-                "now": number("now", "%.4g"),
+                "label": t("feature"),
+                "now": number(t("now"), "%.4g"),
                 "percentile": percent, "mean_long": percent, "vs_always_long": percent,
                 "hit_long": percent, "mean_short": percent,
                 "lev_long_p10": lev, "lev_short_p10": lev,
             },
         )  # fmt: skip
         st.caption(
-            "lev_*_p10: the highest isolated leverage that 90 % of those positions survived "
-            "(1 % maintenance). vs_always_long: mean long minus the always-long mean over the "
-            "decisions that have the feature (the perpetual's features start in 2020)."
+            t(
+                "lev_*_p10: the highest isolated leverage that 90 % of those positions survived "
+                "(1 % maintenance). vs_always_long: mean long minus the always-long mean over "
+                "the decisions that have the feature (the perpetual's features start in 2020)."
+            )
         )
 
-    st.subheader("Leverage that survived")
+    st.subheader(t("Leverage that survived"))
     survival = data.btc_survival(con, cadence, horizon)
     show_table(
         survival,
         hide_index=True,
-        column_config={"leverage": number("leverage", "%d×")}
-        | {c: st.column_config.NumberColumn(format="percent") for c in survival.columns[1:]},
+        column_config={"leverage": number(t("leverage"), "%d×")}
+        | percent_columns(*survival.columns[1:]),
     )
 
-    st.subheader("Seasonality")
-    view = st.selectbox("Group by", list(data.BTC_SEASONS))
+    st.subheader(t("Seasonality"))
+    view = st.selectbox(t("Group by"), list(data.BTC_SEASONS), format_func=tr)
     season = data.btc_seasonality(con, view)
     btc_season_chart(season)
 
-    st.subheader("Rules")
+    st.subheader(t("Rules"))
     st.info(
-        "No BTC rule is registered yet: the pre-registered grammar btc_v1 and its gates are "
-        "stage B4 (docs/btc_track.md)."
+        t(
+            "No BTC rule is registered yet: the pre-registered grammar btc_v1 and its gates "
+            "are stage B4 (docs/btc_track.md)."
+        )
     )
 
 
@@ -926,19 +1016,21 @@ def btc_risk_table(risk: pd.DataFrame) -> None:
     """Expected volatility and the leverage that survives, per hold (mart_btc_risk)."""
     if risk.empty:
         return
-    st.subheader("Expected volatility and leverage")
+    st.subheader(t("Expected volatility and leverage"))
     st.caption(
-        f"Decision {utc_text(risk['decision_time'].iloc[0])}. Sigma: the forecast standard "
-        "deviation of the hold's return (HAR / EWMA on hourly realized variance, fit "
-        "2016-2025H1); with events: FOMC and CPI inside the hold add their measured extra "
-        "variance. Leverage: the highest isolated leverage (1 % maintenance) whose "
-        "liquidation the adverse move of 90 / 95 / 99 % of positions did not reach; out of "
-        "sample (2022-2025H1) 89-94 / 93-97 / 98.5-100 % survived. Context, not a signal."
+        t(
+            "Decision {moment}. Sigma: the forecast standard deviation of the hold's return "
+            "(HAR / EWMA on hourly realized variance, fit 2016-2025H1); with events: FOMC and "
+            "CPI inside the hold add their measured extra variance. Leverage: the highest "
+            "isolated leverage (1 % maintenance) whose liquidation the adverse move of "
+            "90 / 95 / 99 % of positions did not reach; out of sample (2022-2025H1) "
+            "89-94 / 93-97 / 98.5-100 % survived. Context, not a signal."
+        ).format(moment=utc_text(risk["decision_time"].iloc[0]))
     )
     lev = data.leverage_text
     table = pd.DataFrame(
         {
-            "hold": [data.BTC_RISK_HORIZONS[int(h)] for h in risk["horizon_hours"]],
+            "hold": [t(data.BTC_RISK_HORIZONS[int(h)]) for h in risk["horizon_hours"]],
             "sigma": risk["sigma"].map(lambda v: f"±{v:.1%}"),
             "with events": risk["sigma_event"].map(lambda v: f"±{v:.1%}"),
             "events": risk["events_in_window"].fillna(""),
@@ -957,20 +1049,24 @@ def btc_price_chart(history: pd.DataFrame) -> None:
     long = history.melt(
         id_vars=["trade_date"], value_vars=["close_price", "sma200"], var_name="series"
     ).dropna()
-    long["series"] = long["series"].replace({"close_price": "close", "sma200": "SMA 200"})
+    long["series"] = long["series"].replace({"close_price": t("close"), "sma200": "SMA 200"})
     chart = (
         alt.Chart(long)
         .mark_line(strokeWidth=1.5)
         .encode(
             x=alt.X("trade_date:T", title=None),
-            y=alt.Y("value:Q", title="USD (log)", scale=alt.Scale(type="log")),
+            y=alt.Y("value:Q", title=t("USD (log)"), scale=alt.Scale(type="log")),
             color=alt.Color(
                 "series:N",
                 title=None,
                 scale=alt.Scale(range=[EVENT_COLOR, CONTROL_COLOR]),
                 legend=alt.Legend(orient="top"),
             ),
-            tooltip=["trade_date:T", "series:N", alt.Tooltip("value:Q", format=",.0f")],
+            tooltip=[
+                alt.Tooltip("trade_date:T", title=t("Date")),
+                alt.Tooltip("series:N", title=t("Series")),
+                alt.Tooltip("value:Q", title="USD", format=",.0f"),
+            ],
         )
         .properties(height=280)
     )
@@ -991,12 +1087,12 @@ def btc_season_chart(season: pd.DataFrame) -> None:
         .mark_bar(color=EVENT_COLOR)
         .encode(
             x=x,
-            y=alt.Y("mean:Q", title="Mean net long, %"),
+            y=alt.Y("mean:Q", title=t("Mean net long, %")),
             tooltip=[
-                "grp:N",
-                "n:Q",
-                alt.Tooltip("mean:Q", format=".3f"),
-                alt.Tooltip("hit_long:Q", format=".1%"),
+                alt.Tooltip("grp:N", title=t("Group")),
+                alt.Tooltip("n:Q", title=t("Decisions")),
+                alt.Tooltip("mean:Q", title=t("Mean net long, %"), format=".3f"),
+                alt.Tooltip("hit_long:Q", title=t("Wins"), format=".1%"),
             ],
         )
     )
@@ -1005,34 +1101,38 @@ def btc_season_chart(season: pd.DataFrame) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Crypto market signals", page_icon="📈", layout="wide")
+    i18n.init()
+    st.set_page_config(page_title=t("Crypto market signals"), page_icon="📈", layout="wide")
+    title_bar()
     try:
         snapshot = data.latest_snapshot(MARTS_DIR)
     except data.SnapshotError as exc:
-        st.error(f"Cannot read the newest export: {exc}")
+        st.error(t("Cannot read the newest export: {error}").format(error=exc))
         st.stop()
     if snapshot is None:
         st.info(
-            f"No complete export in {MARTS_DIR} yet: the pipeline writes one after each "
-            "successful run (task export_marts)."
+            t(
+                "No complete export in {directory} yet: the pipeline writes one after each "
+                "successful run (task export_marts)."
+            ).format(directory=MARTS_DIR)
         )
         st.stop()
     try:
         con = connection(str(snapshot.directory)).cursor()
     except data.SnapshotError as exc:
-        st.error(f"Cannot load the newest export: {exc}")
+        st.error(t("Cannot load the newest export: {error}").format(error=exc))
         st.stop()
     try:
         header(con, snapshot)
         pumps, profile, quality, signals, engine, watch, calendar, btc = st.tabs(
             [
-                "Pumps",
-                "Profile ±24 h",
-                "Data quality",
-                "Signals (paper test)",
-                "Candidates",
-                "Monitor",
-                "Events",
+                t("Pumps"),
+                t("Profile ±24 h"),
+                t("Data quality"),
+                t("Signals (paper test)"),
+                t("Candidates"),
+                t("Monitor"),
+                t("Events"),
                 "BTC",
             ]
         )
