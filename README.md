@@ -265,7 +265,7 @@ about Binance, DuckDB, dbt, Airflow and Docker with its evidence.
 | Orchestration and alerts | Airflow 3.4.0 (LocalExecutor) in Docker Compose, Telegram bot, healthchecks.io |
 | Dashboard | Streamlit 1.67, DuckDB, Altair |
 | Questions in plain language | MCP 2.3 (stdio, read-only), Claude Desktop |
-| Quality of the code | pytest (853 tests + 86 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
+| Quality of the code | pytest (854 tests + 86 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
 
 ## Run it
 
