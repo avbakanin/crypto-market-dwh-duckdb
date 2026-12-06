@@ -10,8 +10,9 @@
 --   all events): the 4-hour one for a horizon under 24 hours, else the larger of the 4- and
 --   24-hour ones; non-decreasing in the horizon as sigma;
 -- - mae_<side>_p<p>: the adverse move p of trades stayed above (seed btc_mae_quantiles, z
---   sigmas of the forecast, checked out of sample), and lev_<side>_p<p> = 1 / (|mae| + the
---   1 % maintenance margin): the leverage that move does not liquidate.
+--   sigmas of the forecast, checked out of sample), deepening with the horizon, and
+--   lev_<side>_p<p> = 1 / (|mae| + the 1 % maintenance margin): the leverage that move does
+--   not liquidate, so never higher for a longer hold.
 
 {% set probabilities = [(90, 0.9), (95, 0.95), (99, 0.99)] %}
 
@@ -116,17 +117,47 @@ risk as (
         events_in_window
     from with_events
 
+),
+
+by_horizon as (
+
+    select
+        r.*,
+        {% for side in ['long', 'short'] %}
+        {% for pct, p in probabilities %}
+        max(q.z * r.sigma_event) filter (where q.side = '{{ side }}' and q.p = {{ p }})
+            as mae_{{ side }}_p{{ pct }}{{ ',' if not loop.last or side == 'long' }}
+        {% endfor %}
+        {% endfor %}
+    from risk as r
+    inner join {{ ref('btc_mae_quantiles') }} as q on q.horizon_hours = r.horizon_hours
+    group by all
+
 )
 
+-- A longer trade's adverse move includes a shorter one's: the move only deepens with the
+-- horizon (a quantile of fewer 3- to 14-day trades may come out shallower).
 select
-    r.*,
+    decision_time,
+    horizon_hours,
+    model,
+    sigma,
+    sigma_event,
+    events_in_window,
     {% for side in ['long', 'short'] %}
     {% for pct, p in probabilities %}
-    max(q.z * r.sigma_event) filter (where q.side = '{{ side }}' and q.p = {{ p }}) as mae_{{ side }}_p{{ pct }},
-    1 / (abs(max(q.z * r.sigma_event) filter (where q.side = '{{ side }}' and q.p = {{ p }})) + 0.01)
-        as lev_{{ side }}_p{{ pct }}{{ ',' if not loop.last or side == 'long' }}
+    min(mae_{{ side }}_p{{ pct }}) over (
+        partition by decision_time order by horizon_hours
+        rows between unbounded preceding and current row
+    ) as mae_{{ side }}_p{{ pct }},
     {% endfor %}
     {% endfor %}
-from risk as r
-inner join {{ ref('btc_mae_quantiles') }} as q on q.horizon_hours = r.horizon_hours
-group by all
+    {% for side in ['long', 'short'] %}
+    {% for pct, p in probabilities %}
+    1 / (abs(min(mae_{{ side }}_p{{ pct }}) over (
+        partition by decision_time order by horizon_hours
+        rows between unbounded preceding and current row
+    )) + 0.01) as lev_{{ side }}_p{{ pct }}{{ ',' if not loop.last or side == 'long' }}
+    {% endfor %}
+    {% endfor %}
+from by_horizon

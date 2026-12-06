@@ -327,8 +327,10 @@ long or short survives, per 3-hourly decision: `mart_btc_risk` (exported; the BT
 - **Leverage** (seed `config/btc_mae_quantiles.csv`): a trade's MAE (`fct_btc_forward_returns`)
   in sigmas of its forecast; the lower quantile at 1 - p gives the adverse move p of trades
   stayed above, and the leverage whose liquidation distance (1 / L - 1 % maintenance) it
-  does not reach, rounded down. Below 1x (2017-2021 at 99 %) no leveraged position
-  survives.
+  does not reach, rounded down. The move only deepens with the hold (a running minimum:
+  a 14-day trade's path includes its first 7 days, though the quantile of fewer long trades
+  can come out shallower), so a longer hold never gets more leverage. Below 1x (2017-2021
+  at 99 %) no leveraged position survives.
 
 Test 2022-01 .. 2025-06 of the models fit on 2016-2021 (`docs/btc_vol_check.csv`); survived =
 the share of test trades whose MAE stayed above the fit period's quantile (target 90 / 95 /
