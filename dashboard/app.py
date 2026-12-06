@@ -1017,8 +1017,9 @@ def btc_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     st.subheader(t("Rules"))
     st.info(
         t(
-            "No BTC rule is registered yet: the pre-registered grammar btc_v1 and its gates "
-            "are stage B4 (docs/btc_track.md)."
+            "No BTC rule has passed its gates: btc_v1 has no survivor, btc_v2 was not "
+            "registered for lack of power; btc_v3 (BTCUSDT liquidations) is judged on forward "
+            "data only and shows in the BTC Telegram message (docs/btc_track.md)."
         )
     )
 

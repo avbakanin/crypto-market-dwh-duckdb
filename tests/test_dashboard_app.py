@@ -292,7 +292,7 @@ def test_btc_tab_shows_the_state_the_situation_and_leverage(
     assert len(situation) == 38  # every daily feature
     survival = next(f for f in frames if "long_perp" in f.columns)
     assert survival["leverage"].tolist() == [2, 3, 5, 10, 20]
-    assert "No BTC rule is registered yet" in all_text(app)
+    assert "No BTC rule has passed its gates" in all_text(app)
 
 
 def test_btc_tab_of_an_export_before_the_track(

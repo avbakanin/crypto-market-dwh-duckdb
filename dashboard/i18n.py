@@ -488,10 +488,12 @@ RU: dict[str, str] = {
     "Seasonality": "Сезонность",
     "Group by": "Группировка",
     "Rules": "Правила",
-    "No BTC rule is registered yet: the pre-registered grammar btc_v1 and its gates are stage "
-    "B4 (docs/btc_track.md).": (
-        "Правил BTC пока не зарегистрировано: предрегистрированная грамматика btc_v1 и её "
-        "гейты — этап B4 (docs/btc_track.md)."
+    "No BTC rule has passed its gates: btc_v1 has no survivor, btc_v2 was not registered for "
+    "lack of power; btc_v3 (BTCUSDT liquidations) is judged on forward data only and shows in "
+    "the BTC Telegram message (docs/btc_track.md).": (
+        "Ни одно правило BTC не прошло гейты: у btc_v1 выживших нет, btc_v2 не зарегистрирован "
+        "из-за нехватки мощности; btc_v3 (ликвидации BTCUSDT) проверяется только на будущих "
+        "данных и виден в сообщении BTC в Telegram (docs/btc_track.md)."
     ),
     "Expected volatility and leverage": "Ожидаемая волатильность и плечо",
     "Decision {moment}. Sigma: the forecast standard deviation of the hold's return (HAR / "
