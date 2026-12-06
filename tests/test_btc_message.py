@@ -94,7 +94,11 @@ def test_message_has_the_state_analogs_from_before_the_holdout_and_the_rules(
     assert lines[analog + 1] == "  2020-06-01: +1.0% / +12.3%, +0.3%"  # the twin first
     assert "2025-08-01" not in text  # the holdout's twin is never compared
     assert "Crashes" not in text  # down 5 % in 14 days: no crash table
-    assert lines[-1] == bm.NO_RULES
+    assert lines[-2] == bm.NO_RULES
+    assert lines[-1] == (
+        "btc_v3 (forward test from 2026-12-06): none fires; liq_flush_long 0/30 closed, "
+        "liq_squeeze_short 0/30 closed"
+    )
 
 
 def test_crash_table_when_btc_falls_hard(tmp_path: Path) -> None:
@@ -112,11 +116,12 @@ def test_risk_lines_and_survivors(tmp_path: Path) -> None:
     run.mkdir()
     (run / "survivors.json").write_text(json.dumps([{"text": "BTC 1d v2: x -> long 7d"}]))
     _, text = bm.message(con, tmp_path)
-    assert "Expected move (1 sigma) · leverage surviving 95 / 99 %:" in text
-    assert "  4 h ±1.0%: long 9.9x / <1x, short 3.2x / 1.0x" in text  # rounded down
-    assert "  14 d ±6.6%: long 9.9x / <1x, short 3.2x / 1.0x" in text  # sigma_event
+    assert "Expected move (1 sigma, price range) · leverage surviving 95 / 99 %:" in text
+    # Rounded down; the range is around the 3-hour close 44,394.
+    assert "  4 h ±1.0% (43,950-44,838): long 9.9x / <1x, short 3.2x / 1.0x" in text
+    assert "  14 d ±6.6% (41,464-47,324): long 9.9x / <1x, short 3.2x / 1.0x" in text
     assert "  incl. FOMC 11-06 19:00 (UTC) in the hold" in text
-    assert text.splitlines()[-1].startswith("Rules: 1 survived the gates")
+    assert text.splitlines()[-2].startswith("Rules: 1 survived the gates")
 
 
 def test_analogs_keep_their_distance_in_time() -> None:
@@ -179,4 +184,93 @@ def test_later_messages_of_the_day_leave_out_the_similar_days_and_crashes(
     assert bm.main(args, clock=lambda: T + timedelta(minutes=10)) == 0
     assert "Most similar days" not in sent[1] and "Crashes" not in sent[1]
     assert sent[1].splitlines()[:4] == sent[0].splitlines()[:4]  # the state stays
-    assert sent[1].splitlines()[-1] == bm.NO_RULES
+    assert sent[1].splitlines()[-2] == bm.NO_RULES
+
+
+def test_a_missing_mvrv_says_coinmetrics_is_late(tmp_path: Path) -> None:
+    con = connection()
+    con.execute("update marts.mart_btc_daily set mvrv = null where decision_date = '2026-12-05'")
+    _, text = bm.message(con, tmp_path, full=False)
+    assert text.splitlines()[3].startswith("MVRV - (CoinMetrics of D-2 not in yet) · funding")
+
+
+def test_liquidations_are_read_before_t_from_the_collector(tmp_path: Path) -> None:
+    con = connection()
+    con.execute("create schema staging")
+    con.execute(
+        "create table staging.stg_binance__um_liquidations as select * from (values "
+        "('BTCUSDT', timestamptz '2026-11-20 00:00:00+00', 'long', 100.0), "
+        "('BTCUSDT', timestamptz '2026-12-05 16:30:00+00', 'long', 5000.0), "
+        "('ETHUSDT', timestamptz '2026-12-05 17:58:00+00', 'short', 7.0), "
+        "('BTCUSDT', timestamptz '2026-12-05 18:02:00+00', 'long', 1e9)) "
+        "as t (contract_symbol, trade_time, liquidated_side, notional_usdt)"
+    )
+    state = bm.liquidations(con, T)
+    assert state["long_3h_usd"] == 5000.0  # 18:02 is after T
+    assert state["ready"] is True  # 15 days collected, data to T (ETH counts as the collector)
+    assert state["long_median_3h_usd"] == 0.0
+    assert bm.liquidations(connection(), T)["ready"] is False  # no table
+
+
+def test_main_appends_a_chained_journal_of_each_sent_decision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warehouse = tmp_path / "w.duckdb"
+    con = connection(risk=True)
+    con.execute(f"attach '{warehouse.as_posix()}' as w; create schema w.marts")
+    for table in ("mart_btc_daily", "mart_btc_3h", "mart_btc_risk"):
+        con.execute(f"create table w.marts.{table} as select * from marts.{table}")
+    con.close()
+    from signals import notify
+
+    monkeypatch.setattr(notify, "send", lambda text: None)
+    out = tmp_path / "out"
+    args = ["--warehouse", str(warehouse), "--out-dir", str(out), "--engine-dir", str(tmp_path)]
+    assert bm.main(args, clock=lambda: T + timedelta(minutes=10)) == 0
+    (out / "20261205T1800Z.txt").rename(out / "20261205T1500Z.txt")  # as if 15:00 was sent
+    assert bm.main(args, clock=lambda: T + timedelta(minutes=10)) == 0
+    lines = (out / "journal.jsonl").read_bytes().splitlines()
+    first, second = (json.loads(x) for x in lines)
+    assert first["prev_sha256"] is None
+    import hashlib
+
+    assert second["prev_sha256"] == hashlib.sha256(lines[0]).hexdigest()
+    assert first["decision_time"] == "2026-12-05T18:00:00+00:00"
+    assert first["close_price"] == 44_394.0 and first["mvrv"] == 1.0
+    assert [r["horizon_hours"] for r in first["risk"]] == [4, 12, 24, 72, 168, 336]
+    assert first["risk"][0]["lev_long_p95"] == 9.9
+    assert first["liquidations"]["ready"] is False and first["btc_v3"] == []
+
+
+def test_leverage_check_counts_the_closed_holds() -> None:
+    moment = datetime(2026, 12, 7, 0, tzinfo=UTC)
+    records = []
+    found = {}
+    for i in range(10):
+        t = moment + timedelta(hours=3 * i)
+        records.append(
+            {"decision_time": t.isoformat(),
+             "risk": [{"horizon_hours": h, "lev_long_p95": 5.0, "lev_long_p99": 2.0,
+                       "lev_short_p95": 5.0, "lev_short_p99": 2.0} for h in (4, 12, 24)]}
+        )  # fmt: skip
+        for h in (4, 12):  # 24 hours not closed yet
+            found[(t, h)] = {
+                "max_leverage_long": 4.0 if i == 0 else 10.0,
+                "max_leverage_short": 10.0,
+            }
+    text = bm.leverage_check(records, found)
+    assert text == (
+        "Leverage check, forward since 12-07 (20 holds closed): the 95 % line survived long 90% "
+        "/ short 100%, the 99 % line 100% / 100%"
+    )
+    assert bm.leverage_check(records[:9], found) is None  # 18 holds: too few
+
+
+def test_label_key_takes_hours_from_the_3h_cadence_and_days_from_the_daily() -> None:
+    t = pd.Timestamp("2026-12-07 00:00", tz="UTC")
+    df = pd.DataFrame(
+        {"cadence": ["3h", "1d", "1d", "3h"], "decision_time": [t, t, t, t],
+         "horizon_hours": [24, 24, 72, 4], "max_leverage_long": [1.0, 2.0, 3.0, 4.0]}
+    )  # fmt: skip
+    keys = bm.label_key(df)
+    assert {k[1]: v["max_leverage_long"] for k, v in keys.items()} == {24: 1.0, 72: 3.0, 4: 4.0}

@@ -65,11 +65,12 @@ Funding cold (shorts pay):
 |---|---|
 | 📝 PAPER TEST | two frozen LightGBM versions (14-day hold, BTC hedge), registered 2026-11-28 and tested only on data that did not exist yet |
 | 🧪 CANDIDATE | simple rules from the hypothesis engine that passed five gates on 2020–2025 history, now followed forward; rules that bet on the same coins arrive as one bet with one size |
-| 📊 MONITOR | realized against promised, drift of the market against the history, late outcomes, missed days; 🚨 / ✅ go out separately when an alert appears or clears |
+| 📊 MONITOR | realized against promised, drift of the market against the history, late outcomes, missed days, free disk; 🚨 / ✅ go out separately when an alert appears or clears |
+| ⏰ OPEN | the paper positions held now: what exits today and tomorrow, which crossed their stop since entry, marked to the last hourly close |
 | 📅 EVENTS | only on days with a FOMC decision, CPI, payrolls or Deribit expiry today or tomorrow: how much bigger the move usually is, direction with its interval, survival of a 10x position, paper positions held through it |
-| 🔎 CONTEXT | untested screens (funding extremes, open interest spikes, squeeze setups, top traders vs the crowd) |
-| ₿ BTC | after every run (every 3 hours): BTC's state, its expected move per hold (4 h .. 14 d, FOMC / CPI included) and the leverage a long or short survives with 95 / 99 % probability (calibrated out of sample), and, in the day's first message, the most similar days before 2025-07 and what followed, past crashes when BTC falls hard; no BTC rule has passed its gates (docs/btc_track.md) |
-| ❌ / ⚠️ | a failed task with its log tail; DQ warnings that grew; a dbt build over 15 minutes |
+| 🔎 CONTEXT | untested screens (funding extremes, open interest spikes, squeeze setups, top traders vs the crowd), one line per coin with the screens it meets |
+| ₿ BTC | after every run (every 3 hours): BTC's state, its expected move per hold (4 h .. 14 d, FOMC / CPI included) and the leverage a long or short survives with 95 / 99 % probability (calibrated out of sample), and, in the day's first message, the most similar days before 2025-07 and what followed, past crashes when BTC falls hard, and how the logged leverage survived the holds closed since; no BTC rule has passed its gates; `btc_v3` (BTCUSDT liquidations) is tested on forward data only (docs/btc_track.md) |
+| ❌ / ⚠️ | a failed task with its log tail; DQ warnings that grew; a late source; a dbt build over 15 minutes; the watchdog: runs that build nothing, a nearly full disk |
 
 ## Where it stands
 
@@ -264,7 +265,7 @@ about Binance, DuckDB, dbt, Airflow and Docker with its evidence.
 | Orchestration and alerts | Airflow 3.4.0 (LocalExecutor) in Docker Compose, Telegram bot, healthchecks.io |
 | Dashboard | Streamlit 1.67, DuckDB, Altair |
 | Questions in plain language | MCP 2.3 (stdio, read-only), Claude Desktop |
-| Quality of the code | pytest (806 tests + 81 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
+| Quality of the code | pytest (835 tests + 86 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
 
 ## Run it
 

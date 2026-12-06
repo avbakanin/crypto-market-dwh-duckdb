@@ -112,8 +112,9 @@ quintile, and what followed the decisions in that quintile - mean long and short
 winning longs, the leverage 90 % survived - against always long over the decisions that
 have the feature: the perpetual's features start in 2020), survival at 2-20x, seasonality
 (hour, weekday, month, year of the halving cycle). The morning message gets a `₿ BTC`
-block (`signals/btc.py`, the same queries on the warehouse; three fixed features: close vs
-SMA 200, drawdown, 30-day volatility; 14 days). MCP tool `btc`. All CONTEXT.
+line (`signals/btc.py`: price, 24 h / 7 d / 30 d, DVOL; one line since 2026-12-06, the rest
+is in the BTC message of the same run; the quintile table stays on the tab and in MCP).
+MCP tool `btc`. All CONTEXT.
 
 ## Hypotheses (B4-B5)
 
@@ -359,22 +360,80 @@ CONTEXT, not a signal. Its parts:
 - state: price, 3 h / 24 h / 7 d / 30 d returns, vs SMA 200, drawdown from the 365-day
   high, 30-day volatility; MVRV and realized price (day D-2, so labelled), funding, open
   interest, premium;
-- expected move and the leverage a long or a short survives at 90 / 95 / 99 %
-  (`mart_btc_risk`, events in the window included);
+- expected move with its price range and the leverage a long or a short survives at
+  95 / 99 % (`mart_btc_risk`, events in the window included); a hold whose own forecast is
+  below the shorter hold's reads "≥±" (the running maximum floors it);
 - the 5 most similar days before the holdout (z-distance on the 30-day return, vs SMA 200,
   drawdown, volatility, MVRV; 14 days apart) with their next 7 / 14 days long and 30 days
   price, and the median of the 10 nearest against every day's;
 - when BTC is down 15 % or more in 14 days: the crashes before the holdout (14 days down
   25 %, 45 days apart) and what followed;
 - which rules fire: none, since no BTC rule passed its gates (btc_v1 0 of 3 360, btc_v2 0
-  of 26 with the power to be tested).
+  of 26 with the power to be tested), and a line for btc_v3 (forward only, below);
+- in the day's first message, once 20 holds have closed: the leverage check (below);
+- MVRV missing for D-2 (CoinMetrics late) reads "MVRV - (CoinMetrics of D-2 not in yet)".
 
 The past compared with ends 31 days before the holdout, so no outcome inside it is read.
 One message per decision: `data/signals/btc/<T>.txt` is written after sending; a decision
 sent already, or older than 6 hours, is skipped. The first message of a UTC day is full; the
-later ones leave out the similar days and the crashes (they change once a day). The
-morning message's ₿ BTC block leaves the expected move and the leverage to this message. No candidates, forward clock or
-CANDIDATE / PAPER marks: they need a survivor.
+later ones leave out the similar days, the crashes and the leverage check (they change
+slowly). The morning message's ₿ BTC line leaves the expected move and the leverage to this
+message. No candidates or CANDIDATE / PAPER marks: they need a survivor.
+
+## Forward journal and leverage check (from 2026-12-06)
+
+Every sent decision is appended to `data/signals/btc/journal.jsonl` (backed up as an
+append-only file; each line has the sha256 of the line before): the decision time, the
+3-hour and daily state, the six holds' sigma, sigma with events, the 95 / 99 % leverage, the
+events in the window, BTCUSDT's liquidations (below) and the btc_v3 rules that fire - as
+they were at T. CoinMetrics revises its past and the vol seeds may be refit; the journal is
+the record that does not move.
+
+**Leverage check**: for every logged hold whose label has closed (`fct_btc_forward_returns`:
+the 3-hour cadence for 4 / 12 / 24 hours, the daily cadence - decisions at 00:00 UTC - for
+3 / 7 / 14 days), the logged leverage survived when it is at or below the most the hold's
+path allowed (`max_leverage_<side>`, the same 1 % maintenance margin). The day's first
+message shows the share per side for the 95 % and 99 % lines once 20 holds have closed.
+Holds of consecutive decisions overlap: the share is a calibration readout, not a test.
+
+## Grammar btc_v3 (pre-registered 2026-12-06, forward only)
+
+Written and committed before its first decision (2026-12-06 12:00 UTC). Code:
+`research/btc_v3.py`; inputs logged by the BTC message (`signals/btc_message.py`). Not in
+the ledger: no history is evaluated, so nothing is selected from it.
+
+**Why forward only.** btc_v1 found no survivor; btc_v2 showed that one series with 3.5
+years of validation has no power for a timing rule after BH over the family. More rules on
+the same history would only spend the same data again. btc_v3 uses an input with no
+history at all - BTCUSDT's forced orders from the liquidation collector (from 2026-11-28) -
+and is judged only on decisions logged after registration.
+
+**Feature**: USD notional of BTCUSDT liquidations of one side (`liquidated_side`) in the 3
+hours before T, against the median of that side's 3-hour windows over the 30 days before
+(empty windows count as 0, windows aligned to T). Defined once 14 days are collected and
+the collector's data reaches T - 30 minutes; otherwise nothing fires (the state is still
+logged). The 10x multiple is "an order of magnitude above normal", fixed without outcomes;
+before registration only the feature's distribution over 8 days was looked at, never a
+price after a liquidation.
+
+| Rule | Condition | Position | Logic |
+| --- | --- | --- | --- |
+| `liq_flush_long` | long liquidations 3 h >= 10 x median | long 24 h | forced selling is done, the price snaps back |
+| `liq_squeeze_short` | short liquidations 3 h >= 10 x median | short 24 h | forced buying is done, the price falls back |
+
+**Outcome**: `net_return_<side>` of the 3-hour decision's 24-hour label (14 bps round trip,
+funding). Overlapping fires count once: after a counted fire, the next counts from its exit.
+
+**Decision** (once per rule, never moved): on its first 30 closed counted fires, passed if
+the mean net > 0 with a one-sided t-test p < 0.025 (Bonferroni over the two rules), else
+failed. Without 30 closed fires by 2027-12-06: no power, closed. While collecting, the
+message shows only the count of closed fires, not the running mean. A passed rule becomes a
+BTC CANDIDATE only by the owner's decision; a failed one is not retried with another
+multiple or window.
+
+**Power, stated now**: a 24-hour BTC trade's sd is ~3.5 %; 30 fires detect a mean of ~1.8 %
+per trade at 80 % power (z 1.96 + 0.84). Only a large effect can pass; the expected outcome
+is no power or failed. The value is the forward record itself.
 
 ## Stages
 
@@ -386,3 +445,4 @@ CANDIDATE / PAPER marks: they need a survivor.
 | B4 | grammar `btc_v1` pre-registration and run, gates 1-5 | done 2026-12-05: no survivor |
 | B4b | on-chain data (CoinMetrics), reconnaissance on discovery, grammar `btc_v2` with power; volatility forecast and leverage | done 2026-12-05: 0 of 26 detectable, none registered; `mart_btc_risk` |
 | B5 | BTC message after every run; candidates, forward clock, intraday alerts | done 2026-12-05: CONTEXT message; no candidates (no survivor) |
+| B6 | forward journal, leverage check, grammar `btc_v3` (liquidations, forward only) | registered 2026-12-06; decision on 30 closed fires or 2027-12-06 |

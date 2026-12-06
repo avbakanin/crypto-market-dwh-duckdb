@@ -27,19 +27,12 @@ def con() -> Iterator[duckdb.DuckDBPyConnection]:
     connection.close()
 
 
-def test_block_of_the_newest_decision_day(con: duckdb.DuckDBPyConnection) -> None:
+def test_block_is_one_line_of_the_newest_decision_day(con: duckdb.DuckDBPyConnection) -> None:
     text = btc.section(con, date(2026, 11, 9))  # the 40th daily decision from 2026-10-01
-    assert text is not None
-    lines = text.splitlines()
-    assert lines[0] == "₿ BTC - context, not a signal"
-    assert lines[1].startswith("90,039 (24 h +3900.0%")  # every feature = 39 in the factory
-    # Every labelled decision: mean (18.5 - 20) / 1000, 17 of 38 win, MAE -10 %: 9.1x.
-    assert "always long -0.2% (wins 45%), 90 % of longs survived 9.1x" in text
-    # rv_30d = the row number: the top quintile, rows 32 .. 37 with outcomes.
-    assert "realized vol 30 d (daily) 74509% a year (percentile 100%): long +1.5% " in text
-    # close_to_sma200 is 0.1 on every row: one quintile, every decision.
-    assert "close vs SMA 200 +10% (percentile 100%): long -0.2% (wins 45%, n 38)" in text
-    assert len(lines) == 8
+    assert text == (  # every feature = 39 in the factory
+        "₿ BTC 90,039 · 24 h +3900.0% · 7 d +3900.0% · 30 d +3900.0% · DVOL 39 - context; "
+        "move, leverage and similar days: the ₿ BTC message"
+    )
 
 
 def test_block_leaves_the_risk_table_to_the_btc_message(con: duckdb.DuckDBPyConnection) -> None:
@@ -51,7 +44,20 @@ def test_block_leaves_the_risk_table_to_the_btc_message(con: duckdb.DuckDBPyConn
     assert text is not None
     # The leverage table is in the BTC message of the same run (signals/btc_message.py).
     assert "Expected move" not in text
-    assert len(text.splitlines()) == 8
+    assert len(text.splitlines()) == 1
+
+
+def test_a_floored_forecast_reads_at_least(con: duckdb.DuckDBPyConnection) -> None:
+    rows = pd.DataFrame(make_btc_risk_rows()["mart_btc_risk"])
+    newest = rows["decision_time"] == rows["decision_time"].max()
+    rows.loc[newest & (rows["horizon_hours"] == 336), ["sigma", "sigma_event"]] = [0.05, 0.055]
+    con.register("frame", rows)
+    con.execute("create table marts.mart_btc_risk as select * from frame")
+    con.unregister("frame")
+    lines = btc.risk_lines(con)
+    assert lines[0] == "Expected move (1 sigma) · leverage surviving 95 / 99 %:"
+    assert lines[5].startswith("  7 d ±5.5%: ")
+    assert lines[6].startswith("  14 d ≥±5.5%: ")  # its sigma is the 7-day one
 
 
 def test_no_block_before_the_day_has_features(con: duckdb.DuckDBPyConnection) -> None:

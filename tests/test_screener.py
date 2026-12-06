@@ -54,11 +54,26 @@ def test_message_says_it_is_no_signal_and_skips_empty_rules() -> None:
     text = screener.message(DAY, panel(member("HOT", funding_z_30d=3.2, global_ls=float("nan"))))
     assert text.startswith("🔎 CONTEXT, not a signal - market of 2026-11-28 (data to 2026-11-27")
     assert "BTC below its 50-day SMA (-19%)" in text
-    assert "Funding hot (longs pay):\n  HOT (rank 10): funding z +3.2" in text
+    assert "\n  [funding hot] HOT (rank 10): funding z +3.2" in text
     assert "/n/a" in text  # a missing feature is shown, not an error
     assert "Funding cold" not in text
     calm = screener.message(DAY, panel(member("CALM")))
     assert "No member meets a rule today." in calm
+
+
+def test_a_coin_of_several_rules_is_one_line_with_their_tags() -> None:
+    p = panel(
+        member("ALGO", funding_1d=-0.0002, funding_z_30d=-3.0, oi_chg_7d=1.7),
+        member("OI", oi_chg_7d=0.6),
+    )
+    text = screener.message(DAY, p)
+    coins = [x for x in text.splitlines() if x.startswith("  [")]
+    assert coins == [
+        "  [funding cold, OI spike, short squeeze setup] ALGO (rank 10): funding z -3.0, "
+        "OI 1d +0% 7d +170%, ret 7d +0%, top/global L/S 1.00/1.00",
+        "  [OI spike] OI (rank 10): funding z +0.0, OI 1d +0% 7d +60%, ret 7d +0%, "
+        "top/global L/S 1.00/1.00",
+    ]
 
 
 def warehouse(tmp_path: Path, days: list[date]) -> Path:

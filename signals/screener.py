@@ -6,8 +6,10 @@ The morning message: the CANDIDATE section first (rules of the hypothesis engine
 paper record, signals/candidates.py: today's entries are logged here, before 01:00 UTC),
 the MONITOR line (signals/monitor.py: calibration, drift, lag and missed days of the paper
 test and the candidates; its alerts follow as separate messages, only when it is time to
-act), the EVENTS block on days with a macro event or an expiry today or tomorrow
-(signals/events.py), then the market context below.
+act), the OPEN block (signals/positions.py: paper positions held, exits today and tomorrow,
+stops crossed), the EVENTS block on days with a macro event or an expiry today or tomorrow
+(signals/events.py), the BTC line (signals/btc.py), then the market context below: one
+line per coin with the filters it meets.
 
 Once a day, as soon as the features of today (decision date D, data of days <= D-1) are
 built: the members that meet each rule, top ROWS_PER_RULE by its sort column, and a market
@@ -44,32 +46,45 @@ class Rule:
     query: str  # over int_um__features_daily plus rank_<feature> (research.data)
     sort: str
     descending: bool = True
+    tag: str = ""  # its short name on a coin's line
 
 
 RULES = (
-    Rule("Funding hot (longs pay)", "funding_z_30d >= 3", "funding_z_30d"),
-    Rule("Funding cold (shorts pay)", "funding_z_30d <= -3", "funding_z_30d", descending=False),
-    Rule("Open interest spike", "oi_chg_1d >= 0.25 or oi_chg_7d >= 0.5", "oi_chg_7d"),
+    Rule("Funding hot (longs pay)", "funding_z_30d >= 3", "funding_z_30d", tag="funding hot"),
+    Rule(
+        "Funding cold (shorts pay)",
+        "funding_z_30d <= -3",
+        "funding_z_30d",
+        descending=False,
+        tag="funding cold",
+    ),
+    Rule(
+        "Open interest spike", "oi_chg_1d >= 0.25 or oi_chg_7d >= 0.5", "oi_chg_7d", tag="OI spike"
+    ),
     Rule(
         "Short squeeze setup (shorts pile in and pay)",
         "funding_1d < 0 and funding_z_30d <= -2 and oi_chg_7d >= 0.2",
         "oi_chg_7d",
+        tag="short squeeze setup",
     ),
     Rule(
         "Long squeeze setup (longs pile in, price falls)",
         "funding_z_30d >= 2 and oi_chg_7d >= 0.2 and ret_7d <= 0",
         "oi_chg_7d",
+        tag="long squeeze setup",
     ),
     Rule(
         "Top traders long, crowd short",
         "rank_top_position_ls - rank_global_ls >= 0.7",
         "rank_top_position_ls",
+        tag="top long/crowd short",
     ),
     Rule(
         "Top traders short, crowd long",
         "rank_top_position_ls - rank_global_ls <= -0.7",
         "rank_top_position_ls",
         descending=False,
+        tag="top short/crowd long",
     ),
 )
 
@@ -127,17 +142,19 @@ def market_line(panel: pd.DataFrame) -> str:
 
 
 def message(day: date, panel: pd.DataFrame) -> str:
+    """One line per coin (in the order of the first rule it meets, then that rule's sort),
+    with the tags of every rule it meets."""
     lines = [
         f"🔎 CONTEXT, not a signal - market of {day} (data to {day - timedelta(days=1)}, "
         f"{len(panel)} members)",
         market_line(panel),
     ]
+    coins: dict[str, tuple[pd.Series, list[str]]] = {}
     for rule in RULES:
-        hits = matches(panel, rule)
-        if hits.empty:
-            continue
-        lines.append(f"\n{rule.title}:")
-        lines += [f"  {describe(row)}" for _, row in hits.iterrows()]
+        for _, row in matches(panel, rule).iterrows():
+            coins.setdefault(row["symbol"], (row, []))[1].append(rule.tag)
+    for row, tags in coins.values():
+        lines.append(f"  [{', '.join(tags)}] {describe(row)}")
     if len(lines) == 2:
         lines.append("No member meets a rule today.")
     lines.append("\nUntested rules; history of one: python -m research.event_study")
@@ -182,6 +199,11 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
     block = events_block(args, now)
     if block is not None:
         text = f"{block}\n\n{text}"
+    from signals import positions
+
+    held = positions.block(args.warehouse, now, args.signals_dir, args.candidates_dir)
+    if held is not None:
+        text = f"{held}\n\n{text}"
     report = monitor_report(args, now)
     if report is not None:
         text = f"{report.line}\n\n{text}"

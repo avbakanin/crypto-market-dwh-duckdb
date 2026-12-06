@@ -8,14 +8,21 @@ Run from repo root after dbt (the DAG's btc_message task):
 
 One message per decision time T: data/signals/btc/<T>.txt is written after sending, and a T
 with its file is not sent again (nothing new). The first message of a UTC day is the full
-one; later ones that day leave out the similar days and the crashes. The past it compares
-with ends before the holdout (research.config.HOLDOUT_START): decisions whose 30 days of
-outcomes end before it, so the holdout stays unread.
+one; later ones that day leave out the similar days, the crashes and the leverage check.
+The past it compares with ends before the holdout (research.config.HOLDOUT_START): decisions
+whose 30 days of outcomes end before it, so the holdout stays unread.
+
+Every sent decision is also appended to data/signals/btc/journal.jsonl (each line carries
+the sha256 of the line before it): the state, the expected moves and leverage, BTCUSDT's
+liquidations and the btc_v3 rules that fire, as they were at T. It is the forward record
+that btc_v3 (research/btc_v3.py) is judged on and the leverage check counts: whether the
+leverage of the 95 / 99 % lines survived the holds that have closed since.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from collections.abc import Callable, Sequence
@@ -28,6 +35,7 @@ import numpy as np
 import pandas as pd
 
 from dashboard import data as marts
+from research import btc_v3
 from research.config import HOLDOUT_START
 from signals import btc
 
@@ -35,6 +43,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 WAREHOUSE = PROJECT_ROOT / "warehouse" / "crypto_dwh.duckdb"
 OUT_DIR = PROJECT_ROOT / "data" / "signals" / "btc"
 ENGINE_DIR = PROJECT_ROOT / "data" / "research" / "btc_engine"
+JOURNAL_NAME = "journal.jsonl"
+LIQUIDATIONS = "staging.stg_binance__um_liquidations"
+LEVERAGE_CHECK_MIN = 20  # closed holds before the leverage check is shown
+HOUR_FIELDS = ("close_price", "ret_3h", "ret_24h", "funding_last", "oi_chg_24h", "premium_24h")
+DAY_FIELDS = ("ret_7d", "ret_14d", "ret_30d", "close_to_sma200", "drawdown_365d", "rv_30d", "mvrv")
+RISK_FIELDS = ("horizon_hours", "sigma", "sigma_event", "events_in_window") + tuple(
+    f"lev_{side}_p{p}" for side in ("long", "short") for p in (95, 99)
+)
 POOL_END = HOLDOUT_START - timedelta(days=31)  # 30 days of outcomes end before the holdout
 # The state a day is compared by (daily features, all from 2016).
 ANALOG_FEATURES = ("ret_30d", "close_to_sma200", "drawdown_365d", "rv_30d", "mvrv")
@@ -79,10 +95,12 @@ def state_lines(hour: dict[str, Any], day: dict[str, Any]) -> list[str]:
         + ("-" if day["rv_30d"] is None else f"{day['rv_30d'] * 365**0.5:.0%} a year"),
     ]
     extra = []
-    if day.get("mvrv") is not None:
+    if day.get("mvrv") is not None and not pd.isna(day["mvrv"]):
         extra.append(
             f"MVRV {day['mvrv']:.2f} (day D-2, realized price {day['realized_price_usd']:,.0f})"
         )
+    else:
+        extra.append("MVRV - (CoinMetrics of D-2 not in yet)")
     if hour.get("funding_last") is not None:
         extra.append(f"funding {hour['funding_last']:+.4%}")
     if hour.get("oi_chg_24h") is not None:
@@ -200,15 +218,173 @@ def rules_line(engine_dir: Path = ENGINE_DIR) -> str:
     return f"Rules: {len(survivors)} survived the gates, not wired as candidates yet: {names}"
 
 
+def plain(value: Any) -> Any:
+    """A JSON value: None for missing, floats for numbers, ISO text for times."""
+    if value is None:
+        return None
+    if isinstance(value, datetime | pd.Timestamp):
+        return pd.Timestamp(value).isoformat()
+    if isinstance(value, str | bool):
+        return value
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return None if np.isnan(number) else number
+
+
+def table_exists(con: duckdb.DuckDBPyConnection, schema: str, name: str) -> bool:
+    found = con.execute(
+        "select count(*) from information_schema.tables where table_schema = ? and table_name = ?",
+        [schema, name],
+    ).fetchone()
+    return bool(found and found[0])
+
+
+def liquidations(con: duckdb.DuckDBPyConnection, moment: datetime) -> dict[str, Any]:
+    """btc_v3's inputs at T from BTCUSDT's forced orders before T."""
+    schema, name = LIQUIDATIONS.split(".")
+    if not table_exists(con, schema, name):
+        return btc_v3.liquidation_state(pd.DataFrame(), moment, None, None)
+    bounds = con.execute(f"select min(trade_time), max(trade_time) from {LIQUIDATIONS}").fetchone()
+    first, last = (None, None) if bounds is None else bounds
+    events = con.execute(
+        f"select trade_time, liquidated_side, notional_usdt::double as notional_usdt "
+        f"from {LIQUIDATIONS} where contract_symbol = 'BTCUSDT' and trade_time >= ? "
+        "and trade_time < ?",
+        [moment - btc_v3.BASELINE, moment],
+    ).df()
+
+    def aware(value: Any) -> datetime | None:
+        if value is None or pd.isna(value):
+            return None
+        return datetime.fromisoformat(pd.Timestamp(value).isoformat()).astimezone(UTC)
+
+    last_before = aware(last)
+    if last_before is not None and last_before >= moment:
+        last_before = moment  # data past T: the window before T is complete
+    return btc_v3.liquidation_state(events, moment, aware(first), last_before)
+
+
+def read_journal(out_dir: Path) -> list[dict]:
+    path = out_dir / JOURNAL_NAME
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def append_journal(out_dir: Path, record: dict) -> None:
+    """Append one line chained to the previous one by its sha256."""
+    path = out_dir / JOURNAL_NAME
+    lines = path.read_bytes().splitlines() if path.is_file() else []
+    prev = hashlib.sha256(lines[-1]).hexdigest() if lines else None
+    body = json.dumps({**record, "prev_sha256": prev}, sort_keys=True, allow_nan=False)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with path.open("ab") as out:
+        out.write(body.encode() + b"\n")
+
+
+def labels(con: duckdb.DuckDBPyConnection, since: datetime) -> pd.DataFrame:
+    """BTC labels of decisions from `since` (empty without the table)."""
+    if not table_exists(con, "marts", "fct_btc_forward_returns"):
+        return pd.DataFrame()
+    df = con.execute(
+        "select cadence, decision_time, horizon_hours, max_leverage_long, max_leverage_short, "
+        "net_return_long, net_return_short from marts.fct_btc_forward_returns "
+        "where decision_time >= ?",
+        [since],
+    ).df()
+    df["decision_time"] = pd.to_datetime(df["decision_time"], utc=True)
+    return df
+
+
+def label_key(df: pd.DataFrame) -> dict[tuple[datetime, int], dict]:
+    """(decision time, horizon hours) -> label: the 3-hour cadence for 4 / 12 / 24 hours,
+    the daily one (decisions at 00:00 UTC) for 3 / 7 / 14 days."""
+    out = {}
+    for row in df.to_dict("records"):
+        h = int(row["horizon_hours"])
+        if (row["cadence"] == "3h") == (h <= 24):
+            out[(row["decision_time"].to_pydatetime(), h)] = row
+    return out
+
+
+def leverage_check(records: list[dict], found: dict[tuple[datetime, int], dict]) -> str | None:
+    """Whether the logged 95 / 99 % leverage survived the holds that closed: a hold survives
+    when its leverage stays at or below the most its path allowed (max_leverage_*)."""
+    tally: dict[tuple[str, int], list[bool]] = {}
+    holds = 0
+    for record in records:
+        moment = datetime.fromisoformat(record["decision_time"])
+        for risk in record.get("risk", []):
+            label = found.get((moment, int(risk["horizon_hours"])))
+            if label is None:
+                continue
+            holds += 1
+            for side in ("long", "short"):
+                allowed = label[f"max_leverage_{side}"]
+                for p in (95, 99):
+                    lev = risk.get(f"lev_{side}_p{p}")
+                    if lev is None or allowed is None or pd.isna(allowed):
+                        continue
+                    tally.setdefault((side, p), []).append(bool(lev <= allowed))
+    if holds < LEVERAGE_CHECK_MIN:
+        return None
+    share = {k: float(np.mean(v)) for k, v in tally.items()}
+
+    def cell(side: str, p: int) -> str:
+        return "-" if (side, p) not in share else f"{share[(side, p)]:.0%}"
+
+    first = min(datetime.fromisoformat(r["decision_time"]) for r in records)
+    return (
+        f"Leverage check, forward since {first:%m-%d} ({holds} holds closed): the 95 % line "
+        f"survived long {cell('long', 95)} / short {cell('short', 95)}, the 99 % line "
+        f"{cell('long', 99)} / {cell('short', 99)}"
+    )
+
+
+def v3_line(records: list[dict], fired_now: list[str], found: dict, today: Any) -> str:
+    outcomes = {}
+    for (moment, h), label in found.items():
+        if h == btc_v3.HORIZON_HOURS:
+            outcomes[(moment, "long")] = float(label["net_return_long"])
+            outcomes[(moment, "short")] = float(label["net_return_short"])
+    return btc_v3.summary(btc_v3.evaluate(records, outcomes, today), fired_now)
+
+
+def journal_record(
+    moment: datetime, hour: dict, day: dict, risk: pd.DataFrame, liq: dict, fired: list[str]
+) -> dict:
+    return {
+        "decision_time": moment.isoformat(),
+        "logged_at": datetime.now(UTC).isoformat(),
+        "decision_date": plain(day.get("decision_date")),
+        **{k: plain(hour.get(k)) for k in HOUR_FIELDS},
+        **{k: plain(day.get(k)) for k in DAY_FIELDS},
+        "risk": [{k: plain(r.get(k)) for k in RISK_FIELDS} for r in risk.to_dict("records")],
+        "liquidations": {k: plain(v) for k, v in liq.items()},
+        "btc_v3": fired,
+    }
+
+
+def risk_frame(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    if not table_exists(con, "marts", marts.BTC_RISK):
+        return pd.DataFrame()
+    return marts.btc_risk(con)
+
+
 def decision_time(hour: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(pd.Timestamp(hour["decision_time"]).isoformat()).astimezone(UTC)
 
 
-def message(
-    con: duckdb.DuckDBPyConnection, engine_dir: Path = ENGINE_DIR, full: bool = True
-) -> tuple[datetime, str]:
-    """(decision time, text) of the newest decision; LookupError without one. Not full: no
-    similar days nor crashes (they change once a day)."""
+def compose(
+    con: duckdb.DuckDBPyConnection,
+    engine_dir: Path = ENGINE_DIR,
+    full: bool = True,
+    journal: list[dict] | None = None,
+) -> tuple[datetime, str, dict]:
+    """(decision time, text, journal record) of the newest decision; LookupError without
+    one. Not full: no similar days, crashes nor leverage check (they change slowly)."""
     found = latest(con)
     if found is None:
         raise LookupError("no BTC decision with its day's features")
@@ -216,14 +392,32 @@ def message(
     moment = decision_time(hour)
     from signals import notify
 
+    journal = journal or []
     lines = [f"₿ BTC {notify.local(moment)} - CONTEXT, not a signal", *state_lines(hour, day)]
-    lines += btc.risk_lines(con)
+    lines += btc.risk_lines(con, plain(hour.get("close_price")))
+    liq = liquidations(con, moment)
+    fired = btc_v3.fires(liq)
+    since = min([datetime.fromisoformat(r["decision_time"]) for r in journal], default=moment)
+    found_labels = label_key(labels(con, since)) if journal else {}
     if full:
         past = pool(con)
         lines += analog_lines(past, day)
         lines += crash_lines(past, day)
+        check = leverage_check(journal, found_labels)
+        if check is not None:
+            lines.append(check)
     lines.append(rules_line(engine_dir))
-    return moment, "\n".join(lines)
+    lines.append(v3_line(journal, fired, found_labels, moment.date()))
+    record = journal_record(moment, hour, day, risk_frame(con), liq, fired)
+    return moment, "\n".join(lines), record
+
+
+def message(
+    con: duckdb.DuckDBPyConnection, engine_dir: Path = ENGINE_DIR, full: bool = True
+) -> tuple[datetime, str]:
+    """(decision time, text) of the newest decision; see compose."""
+    moment, text, _ = compose(con, engine_dir, full)
+    return moment, text
 
 
 def sent_today(out_dir: Path, moment: datetime) -> bool:
@@ -264,7 +458,9 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
             print(f"the newest BTC decision ({moment:%Y-%m-%d %H:%M} UTC) is stale: not sent")
             return args.nothing_new_exit_code
         try:
-            moment, text = message(con, args.engine_dir, not sent_today(args.out_dir, moment))
+            journal = read_journal(args.out_dir)
+            full = not sent_today(args.out_dir, moment)
+            moment, text, record = compose(con, args.engine_dir, full, journal)
         except LookupError as error:
             print(error)
             return args.nothing_new_exit_code
@@ -275,6 +471,7 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
         notify.send(text)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     out.write_bytes((text + "\n").encode())
+    append_journal(args.out_dir, record)
     return 0
 
 
