@@ -86,17 +86,30 @@ MISSING = "–"  # a missing value in a table: Streamlit's default writes "None"
 
 
 def show_table(frame: Any, column_config: dict[str, Any] | None = None, **kwargs: Any) -> Any:
-    """st.dataframe with missing values shown as a dash; in Russian, every shown column
-    without a label gets one from i18n (labels given here are already translated)."""
+    """st.dataframe with missing values shown as a dash. In Russian, every shown column
+    without a label gets one from i18n (labels given here are already translated), and the
+    codes in the cells (trade, long, open ...) their Russian."""
     config = dict(column_config or {})
     if i18n.language() != "en":
-        for column in kwargs.get("column_order") or list(frame.columns):
+        shown = kwargs.get("column_order") or list(frame.columns)
+        for column in shown:
             entry = config.get(column)
             if entry is None:
                 config[column] = i18n.column(column)
             elif isinstance(entry, dict) and not entry.get("label"):
                 config[column] = {**entry, "label": i18n.column(column)}
+        codes = [c for c in shown if c in i18n.CODE_COLUMNS]
+        if codes:
+            frame = frame.assign(**{c: frame[c].map(i18n.value) for c in codes})
     return st.dataframe(frame, placeholder=MISSING, column_config=config, **kwargs)
+
+
+def show_chart(chart: Any, target: Any = st) -> None:
+    """An Altair chart at full width; in Russian, months and weekdays on the axes and in
+    the tooltips are Russian too (Vega's time locale)."""
+    if i18n.language() != "en":
+        chart = chart.configure(locale=alt.Locale(time=alt.TimeLocale(**i18n.TIME_LOCALE_RU)))
+    target.altair_chart(chart, width="stretch")
 
 
 def number(label: str, fmt: str | None = None) -> Any:
@@ -271,7 +284,7 @@ def pumps_tab(con: duckdb.DuckDBPyConnection) -> None:
         )
         .properties(height=260)
     )
-    st.altair_chart(timeline, width="stretch")
+    show_chart(timeline)
 
     show_table(
         table,
@@ -374,8 +387,8 @@ def event_chart(window: pd.DataFrame) -> None:
         )
     )
     left, right = st.columns(2)
-    left.altair_chart((zero + price).properties(height=240), width="stretch")
-    right.altair_chart((zero + volume).properties(height=240), width="stretch")
+    show_chart((zero + price).properties(height=240), left)
+    show_chart((zero + volume).properties(height=240), right)
 
 
 # --- profile -----------------------------------------------------------------------------
@@ -513,7 +526,7 @@ def profile_chart(profile: pd.DataFrame, label: str, unit: str) -> None:
         .mark_rule(color=CONTROL_COLOR, strokeDash=[2, 2])
         .encode(x=x)
     )
-    st.altair_chart((band + lines + zero + points).properties(height=340), width="stretch")
+    show_chart((band + lines + zero + points).properties(height=340))
     st.caption(t("Band: the middle half of the events (25th to 75th percentile)."))
 
 
@@ -615,7 +628,7 @@ def dq_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         )
         .properties(height=260)
     )
-    st.altair_chart(chart, width="stretch")
+    show_chart(chart)
 
 
 # --- forward test ------------------------------------------------------------------------
@@ -680,8 +693,6 @@ def candidates_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         st.info(t("This export has no hypothesis-engine tables yet."))
         return
     st.subheader(t("Funnel"))
-    if i18n.language() != "en":
-        funnel = funnel.assign(stage=funnel["stage"].map(i18n.value))
     show_table(funnel, hide_index=True)
     st.subheader(t("Candidates"))
     show_table(
@@ -878,7 +889,7 @@ def path_chart(path: pd.DataFrame) -> None:
             ],
         )
     )
-    st.altair_chart((rules + lines).properties(height=280), width="stretch")
+    show_chart((rules + lines).properties(height=280))
 
 
 BTC_CADENCES = {"1d": "Daily (decision 00:07 UTC)", "3h": "Intraday (every 3 hours)"}
@@ -1070,7 +1081,7 @@ def btc_price_chart(history: pd.DataFrame) -> None:
         )
         .properties(height=280)
     )
-    st.altair_chart(chart, width="stretch")
+    show_chart(chart)
 
 
 def btc_season_chart(season: pd.DataFrame) -> None:
@@ -1097,7 +1108,7 @@ def btc_season_chart(season: pd.DataFrame) -> None:
         )
     )
     errors = alt.Chart(season).mark_rule(color=CONTROL_COLOR).encode(x=x, y="low:Q", y2="high:Q")
-    st.altair_chart((bars + errors).properties(height=240), width="stretch")
+    show_chart((bars + errors).properties(height=240))
 
 
 def main() -> None:

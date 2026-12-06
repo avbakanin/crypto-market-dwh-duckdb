@@ -9,6 +9,7 @@ every text of the page has its Russian and that the placeholders match.
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 import streamlit as st
 
@@ -64,9 +65,18 @@ def column(name: str) -> str:
     return found
 
 
-def value(text: str) -> str:
-    """A value from the data (a funnel stage): translated when known, else as it is."""
-    return VALUES_RU.get(text, text)
+def value(text: object) -> object:
+    """A code from the data (a funnel stage, a side, a status): translated when known, else
+    as it is. "history 2020-01-01..2025-06-30" translates its first word."""
+    if not isinstance(text, str):
+        return text
+    found = VALUES_RU.get(text)
+    if found is not None:
+        return found
+    head, _, rest = text.partition(" ")
+    if rest[:1].isdigit() and head in VALUES_RU:
+        return f"{VALUES_RU[head]} {rest}"
+    return text
 
 
 RU: dict[str, str] = {
@@ -705,8 +715,57 @@ COLUMNS_RU: dict[str, str] = {
     "short 99 %": "шорт 99 %",
 }
 
-# Values from the data shown as they are in English: the funnel's stages.
+# Table columns that hold codes from the data, translated cell by cell with VALUES_RU.
+CODE_COLUMNS = frozenset(
+    {
+        "status", "reason", "side", "hedge_side", "outcome_status", "exit_reason", "state",
+        "stream", "stage", "kind", "reference", "severity", "check_type", "scope", "detail",
+    }
+)  # fmt: skip
+
+# Codes from the data: the funnel's stages, statuses, sides, reasons.
 VALUES_RU: dict[str, str] = {
+    # forward test (signals/, fct_signal_log)
+    "trade": "сделка",
+    "no_trade": "без сделки",
+    "missed": "пропущено",
+    "late": "опоздание",
+    "max_open": "лимит открытых",
+    "no_positive_score": "нет положительной оценки",
+    "symbols_open": "монеты уже в позиции",
+    "long": "лонг",
+    "short": "шорт",
+    "open": "открыта",
+    "closed": "закрыта",
+    "pending": "ожидает",
+    "stop": "стоп",
+    "horizon": "горизонт",
+    "target": "цель",
+    # candidates and the monitor
+    "candidate": "кандидат",
+    "ready": "готово",
+    "killed": "закрыто",
+    "demoted": "понижено",
+    "forward": "forward-тест",
+    "forward_test": "forward-тест",
+    "history": "история",
+    "training": "обучение",
+    "filter": "фильтр",
+    "evidence": "доказательство",
+    # data quality
+    "error": "ошибка",
+    "warn": "предупреждение",
+    "generic": "общая",
+    "singular": "SQL-проверка",
+    "unit": "юнит-тест",
+    "signal system": "система сигналов",
+    "first study": "первое исследование",
+    # events
+    "scheduled": "плановое",
+    "unscheduled": "внеплановое",
+    "monthly": "месячная",
+    "quarterly": "квартальная",
+    # the funnel's stages
     "grammar": "грамматика",
     "gate 1 discovery": "гейт 1 поиск",
     "gate 2 robustness": "гейт 2 устойчивость",
@@ -718,3 +777,20 @@ VALUES_RU: dict[str, str] = {
     "signal": "сигнал",
     "killed or demoted": "закрыто или понижено",
 }
+
+# Vega's time locale for the charts in Russian (d3 format: %b on the axes, %A in tooltips).
+TIME_LOCALE_RU: dict[str, Any] = {
+    "dateTime": "%A, %e %B %Y г. %X",
+    "date": "%d.%m.%Y",
+    "time": "%H:%M:%S",
+    "periods": ["AM", "PM"],
+    "days": ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"],
+    "shortDays": ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
+    "months": [
+        "январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь",
+        "октябрь", "ноябрь", "декабрь",
+    ],
+    "shortMonths": [
+        "янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
+    ],
+}  # fmt: skip

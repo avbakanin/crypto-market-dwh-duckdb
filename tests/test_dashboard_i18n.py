@@ -4,6 +4,7 @@ template match, and the whole page renders in Russian with nothing left untransl
 from __future__ import annotations
 
 import ast
+import json
 import string
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -154,6 +155,23 @@ def test_the_whole_page_renders_in_russian(tmp_path: Path, monkeypatch: pytest.M
     assert app.title[0].value == "Сигналы крипторынка"
     funnel = next(d.value for d in app.dataframe if "stage" in d.value.columns)
     assert funnel["stage"].tolist() == ["грамматика"]
+    log = next(d.value for d in app.dataframe if "outcome_status" in d.value.columns)
+    assert log[["status", "side", "outcome_status"]].values.tolist() == [
+        ["сделка", "лонг", "открыта"]
+    ]
+    upcoming = next(d.value for d in app.dataframe if "event_type" in d.value.columns)
+    assert upcoming["detail"].tolist() == ["квартальная"]
+    specs = [json.loads(c.proto.spec) for c in app.get("vega_lite_chart")]
+    assert len(specs) >= 5  # timeline, event, profile, events path, BTC price and seasons
+    assert all(s["config"]["locale"]["time"]["shortMonths"][0] == "янв" for s in specs)
+
+
+def test_a_code_from_the_data_keeps_what_it_does_not_know() -> None:
+    assert i18n.value("no_trade") == "без сделки"
+    assert i18n.value("history 2020-01-01..2025-06-30") == "история 2020-01-01..2025-06-30"
+    assert i18n.value("history of a coin") == "history of a coin"
+    assert i18n.value("brand_new_code") == "brand_new_code"
+    assert i18n.value(None) is None
 
 
 def test_the_switch_goes_back_to_english_and_stays_in_the_url(
@@ -169,4 +187,6 @@ def test_the_switch_goes_back_to_english_and_stays_in_the_url(
     assert not app.exception
     assert app.title[0].value == "Crypto market signals"
     assert [t.label for t in app.tabs][0] == "Pumps"
+    specs = [json.loads(c.proto.spec) for c in app.get("vega_lite_chart")]
+    assert specs and all("locale" not in s.get("config", {}) for s in specs)
     assert app.query_params[i18n.KEY] == "en"
