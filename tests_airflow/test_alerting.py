@@ -330,6 +330,21 @@ def test_non_dbt_failure_shows_the_last_output_of_the_command(target: Path, tmp_
     assert "not output" not in text and "Running command" not in text
 
 
+def test_dbt_failure_with_no_node_to_blame_shows_the_last_output(
+    target: Path, tmp_path: Path
+) -> None:
+    # 2026-12-05: a source dbt cannot compute the freshness of is left out of sources.json.
+    write(target, "sources.json", run_results(which="freshness"))
+    ti = fake_ti("source_freshness")
+    path = callbacks.log_path(ti, tmp_path / "logs")
+    path.parent.mkdir(parents=True)
+    error = "Could not compute freshness for source binance_btc_spot_klines_1h: no loaded_at_field"
+    path.write_text(log_line(error) + "\n", encoding="utf-8")
+    text = callbacks.task_failure_text({"ti": ti, "exception": None})
+    assert "dbt source freshness:\n(no failed node)\n" in text
+    assert f"last output:\n{error}" in text
+
+
 def test_failure_message_without_artifacts_or_log_still_says_what_failed(target: Path) -> None:
     ti = SimpleNamespace(
         dag_id="crypto_pipeline", task_id="extract_klines", run_id="r", try_number=3

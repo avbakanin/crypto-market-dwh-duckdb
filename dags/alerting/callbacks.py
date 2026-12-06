@@ -102,11 +102,16 @@ def task_failure_text(context: Context) -> str:
         if isinstance(start, datetime) and start.utcoffset() is not None
         else {}
     )
+    found = False
     for name, artifact in artifacts.items():
+        summary = dbt_artifacts.summarize(artifact)
+        found = found or bool(summary)
         lines.append("")
         lines.append(f"{dbt_artifacts.command_label(name, artifact)}:")
-        lines.extend(dbt_artifacts.summarize(artifact) or ["(no failed node)"])
-    if not artifacts:
+        lines.extend(summary or ["(no failed node)"])
+    # dbt may fail with no node to blame (a source whose freshness it cannot compute is
+    # left out of sources.json): its own output says why.
+    if not found:
         tail = output_tail(log_path(ti))
         if tail:
             lines.append("")
