@@ -249,7 +249,7 @@ MAE — рост цены против позиции: стоп ставится
 ⏰ OPEN - paper positions, prices to 00:00 UTC, before costs and funding
 Exit today 01:00 UTC: forward h14 LONG FIGHTUSDT + SHORT BTCUSDT x2.83 +6.0%; candidates LONG 24 coins of 4 rule(s), mean -3.1% (best AKEUSDT +12.0%, worst AGTUSDT -19.5%)
 Exit tomorrow 01:00 UTC: forward risk_h14 SHORT AINUSDT + LONG BTCUSDT x1.10 +9.0%
-Stop crossed since entry (2): CCCUSDT long -30.0% vs -20.0%, AINUSDT short -18.0% vs -15.0%
+Stop crossed since entry (2 positions, 2 coins): CCCUSDT long -30.0% vs -20.0%, AINUSDT short -18.0% vs -15.0%
 Open: forward 12 mean +1.2%, candidates 148 mean -2.1%
 ```
 

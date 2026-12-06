@@ -88,8 +88,8 @@ def test_the_block_names_exits_stops_and_what_is_open(tmp_path: Path) -> None:
         "Exit tomorrow 01:00 UTC: forward risk_h14 SHORT BBBUSDT + LONG BTCUSDT x1.00 +9.0%",
         # BBB rose to 118 against the short (-18 % < -15 %); CCC closes at 70 (-30 % < -20 %),
         # its low of 65 came before its entry
-        "Stop crossed since entry (2): CCCUSDT long -30.0% vs -20.0%, BBBUSDT short -18.0% vs "
-        "-15.0%",
+        "Stop crossed since entry (2 positions, 2 coins): CCCUSDT long -30.0% vs -20.0%, "
+        "BBBUSDT short -18.0% vs -15.0%",
         "Open: forward 2 mean +7.5%, candidates 2 mean -14.5%",
     ]
 
@@ -129,3 +129,18 @@ def test_a_failure_is_the_block(tmp_path: Path) -> None:
     forward_log(signals_dir)
     text = positions.block(tmp_path / "missing.duckdb", NOW, signals_dir, tmp_path)
     assert text is not None and text.startswith("⏰ OPEN failed: ")
+
+
+def test_a_coin_of_several_rules_crosses_its_stop_once_in_the_line() -> None:
+    entry = datetime(2026, 12, 7, 1, tzinfo=UTC)
+    held = [
+        positions.Position(
+            "candidate", rule, "XUSDT", "long", entry, entry + timedelta(days=7), stop
+        )
+        for rule, stop in (("a", -0.2), ("b", -0.25))
+    ]
+    for p in held:
+        p.adverse, p.now_return = -0.5, -0.4
+    text = positions.section(held, NOW, None)
+    assert text is not None
+    assert "Stop crossed since entry (2 positions, 1 coins): XUSDT long -50.0% vs -20.0%\n" in text

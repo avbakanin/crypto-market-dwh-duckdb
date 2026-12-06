@@ -220,11 +220,18 @@ def section(positions: list[Position], now: datetime, prices_to: datetime | None
     ]
     if crossed:
         crossed.sort(key=lambda p: (p.adverse or 0) - (p.stop or 0))
+        worst: dict[tuple[str, str], Position] = {}
+        for p in crossed:  # a coin held by several rules or days: its worst once
+            worst.setdefault((p.symbol, p.side), p)
+        coins = list(worst.values())
         named = ", ".join(
-            f"{p.symbol} {p.side} {pct(p.adverse)} vs {pct(p.stop)}" for p in crossed[:SHOWN]
+            f"{p.symbol} {p.side} {pct(p.adverse)} vs {pct(p.stop)}" for p in coins[:SHOWN]
         )
-        more = f" +{len(crossed) - SHOWN} more" if len(crossed) > SHOWN else ""
-        lines.append(f"Stop crossed since entry ({len(crossed)}): {named}{more}")
+        more = f" +{len(coins) - SHOWN} more" if len(coins) > SHOWN else ""
+        lines.append(
+            f"Stop crossed since entry ({len(crossed)} positions, {len(coins)} coins): "
+            f"{named}{more}"
+        )
     counts = []
     for source, name in (("forward", "forward"), ("candidate", "candidates")):
         held = [p for p in positions if p.source == source]
