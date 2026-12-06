@@ -484,6 +484,7 @@ def line(
     drift: list[dict],
     current: list[Alert],
     labels_through: date | None,
+    storage: str | None = None,
 ) -> str:
     parts = []
     forward = [s for s in subjects if s["stream"] == FORWARD]
@@ -527,9 +528,23 @@ def line(
     fwd_missed = max((s["missed_days"] for s in forward), default=0)  # the same days
     cand_missed = cand[0]["missed_days"] if cand else 0
     parts.append(f"missed {fwd_missed} fwd / {cand_missed} cand")
+    if storage:
+        parts.append(storage)
     alerts_now = [a for a in current if not a.event]
     parts.append(f"⚠️ {len(alerts_now)} alert(s)" if alerts_now else "no alerts")
     return "📊 MONITOR: " + " · ".join(parts)
+
+
+def storage_text(warehouse: Path) -> str | None:
+    """Free disk of the warehouse and its file's size (the watchdog alerts on the disk)."""
+    import shutil
+
+    try:
+        free = shutil.disk_usage(warehouse.parent).free / 1e9
+        size = warehouse.stat().st_size / 1e9
+    except OSError:
+        return None
+    return f"disk {free:.0f} GB free, dwh {size:.1f} GB"
 
 
 # --- the daily run --------------------------------------------------------------------
@@ -608,7 +623,8 @@ def daily(warehouse: Path, now: datetime, signals_dir: Path, candidates_dir: Pat
     monitor_dir.mkdir(parents=True, exist_ok=True)
     body = json.dumps(document, indent=1, allow_nan=False) + "\n"
     (monitor_dir / "status.json").write_bytes(body.encode())
-    return Report(line(subjects, drift, current, labels_through), messages, next_state)
+    text = line(subjects, drift, current, labels_through, storage_text(warehouse))
+    return Report(text, messages, next_state)
 
 
 def save_state(signals_dir: Path, state: dict) -> None:

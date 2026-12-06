@@ -19,6 +19,7 @@ from airflow.sdk import DAG, CronTriggerTimetable, TriggerRule
 from alerting.callbacks import (
     build_duration_alert,
     heartbeat,
+    late_source_alert,
     run_failure_alert,
     task_failure_alert,
     warning_digest,
@@ -147,6 +148,7 @@ def test_a_follower_has_no_extract_and_loads_after_the_check(follower: DAG) -> N
     upstream = {task_id: task.upstream_task_ids for task_id, task in follower.task_dict.items()}
     assert upstream == {
         "check_environment": set(),
+        "watchdog": {"check_environment"},
         "load_raw": {"check_environment"},
         "source_freshness": {"load_raw"},
         "dbt_build": {"source_freshness"},
@@ -163,6 +165,7 @@ def test_an_owner_extracts_in_parallel_between_the_check_and_the_load(owner: DAG
     upstream = {task_id: task.upstream_task_ids for task_id, task in owner.task_dict.items()}
     assert upstream == {
         "check_environment": set(),
+        "watchdog": {"check_environment"},
         **{extract: {"check_environment"} for extract in EXTRACTS},
         "load_raw": EXTRACTS,
         "source_freshness": {"load_raw"},
@@ -200,6 +203,7 @@ def test_retries_only_where_a_retry_can_help(pipeline: DAG) -> None:
     retries = {task_id: task.retries for task_id, task in pipeline.task_dict.items()}
     assert retries == {
         "check_environment": 0,
+        "watchdog": 0,  # the next run looks again
         **dict.fromkeys(extracts_of(pipeline), 2),
         "load_raw": 1,
         "source_freshness": 0,
@@ -223,12 +227,16 @@ def test_load_and_dbt_commands(pipeline: DAG) -> None:
     """The build uses the default selector; freshness must select its sources itself."""
     commands = {task_id: task.bash_command for task_id, task in pipeline.task_dict.items()}
     load = "python -m ingestion.load_raw --nothing-new-exit-code 99"
-    freshness = "dbt source freshness --select source:binance"  # the selector has no source
+    # The selector has no source; Binance's, the market's and CoinMetrics'.
+    freshness = "dbt source freshness --select source:binance source:market source:coinmetrics"
     assert commands["load_raw"] == f"{PROJECT_BIN}{load}"
     assert commands["source_freshness"] == f"{PROJECT_BIN}{freshness}"
     assert commands["dbt_build"] == f"{PROJECT_BIN}dbt build"
     assert commands["dq_log"] == f"{PROJECT_BIN}dbt test --select tag:dq_log"
-    assert set(commands) == {"check_environment"} | extracts_of(pipeline) | LOAD_AND_AFTER
+    assert commands["watchdog"] == f"{PROJECT_BIN}python -m signals.watchdog"
+    assert (
+        set(commands) == {"check_environment", "watchdog"} | extracts_of(pipeline) | LOAD_AND_AFTER
+    )
 
 
 def test_the_export_reads_the_marts_last_and_only_after_every_check_passed(pipeline: DAG) -> None:
@@ -285,8 +293,18 @@ def test_the_build_sends_the_warning_digest_and_its_duration_no_other_task_repor
     pipeline: DAG,
 ) -> None:
     for task_id, task in pipeline.task_dict.items():
-        expected = [warning_digest, build_duration_alert] if task_id == "dbt_build" else []
+        expected = {
+            "dbt_build": [warning_digest, build_duration_alert],
+            "source_freshness": [late_source_alert],
+        }.get(task_id, [])
         assert _callbacks(task.on_success_callback) == expected, task_id
+
+
+def test_the_watchdog_runs_beside_the_pipeline_and_waits_for_nothing_else(pipeline: DAG) -> None:
+    task = pipeline.task_dict["watchdog"]
+    assert task.upstream_task_ids == {"check_environment"}
+    assert task.downstream_task_ids == set()  # a leaf: its failure fails the run
+    assert task.trigger_rule == TriggerRule.ALL_SUCCESS
 
 
 def test_the_run_reports_timeouts_and_pings_the_watchdog_on_success(pipeline: DAG) -> None:

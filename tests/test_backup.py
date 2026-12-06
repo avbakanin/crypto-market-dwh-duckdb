@@ -85,3 +85,28 @@ def test_a_training_panel_is_backed_up_once_and_never_overwritten(tmp_path: Path
     assert kept.read_bytes() == b"PAR1 rows PAR1"
     log = (target / backup.LOG_NAME).read_text(encoding="utf-8")
     assert "lgbm_h14_2027-01-01_train.parquet: write-once file changed" in log
+
+
+def test_complete_liquidation_batches_are_zipped_once(tmp_path: Path) -> None:
+    import zipfile
+
+    data, target = tmp_path / "data", tmp_path / "backup"
+    tree(data)
+    done = data / "raw/um_liquidations/20261128T130000Z"
+    write(done / "BTCUSDT.json", '[{"o": 1}]')
+    write(done / "_manifest.json", "{}")
+    write(data / "raw/um_liquidations/20261128T140000Z/BTCUSDT.json", "[]")  # still writing
+    assert run(data, target) == 0
+    kept = target / "raw/um_liquidations/20261128T130000Z.zip"
+    with zipfile.ZipFile(kept) as archive:
+        assert sorted(archive.namelist()) == ["BTCUSDT.json", "_manifest.json"]
+        assert archive.read("BTCUSDT.json") == b'[{"o": 1}]'
+    assert not (target / "raw/um_liquidations/20261128T140000Z.zip").exists()
+    stamp = kept.stat().st_mtime_ns
+    assert run(data, target) == 0
+    assert kept.stat().st_mtime_ns == stamp  # never rewritten
+    import shutil
+
+    shutil.rmtree(done)
+    assert run(data, target) == 1  # a batch gone from the landing zone is reported
+    assert kept.is_file()

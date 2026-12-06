@@ -95,6 +95,16 @@ puts its error in the line; the message still goes out, followed by a separate
 | Missed | missed days of both logs | a new missed day of the candidates' log, once (the forward test's own message tells its missed days) |
 | Backup | the last clean run of `python -m signals.backup` (`data/signals/monitor/backup.json`, written on the host by the Windows task) | older than 2 days, or none recorded (source note 155) |
 
+The line ends with the warehouse disk's free space and the warehouse file's size; the
+DAG's watchdog task alerts on the disk (source note 169).
+
+**OPEN block** (`signals/positions.py`, from 2026-12-06), after the MONITOR line: the paper
+positions held now (forward test from its log, candidates from `status.json`), marked to the
+newest hourly close before costs and funding; those that exit today or tomorrow at 01:00
+UTC; those whose worst hourly low (long) or high (short) since entry crossed the stop
+(candidates: the rule's history MAE p10; the risk version: its 15 % stop). A reminder for
+the trader, not an outcome: the outcomes are the labels.
+
 Why not PSI as the alert: with 20 days and 10 bins its expected value without drift is
 about (bins - 1) / days = 0.45, above the usual 0.25 line. Why one pooled reference for
 the candidates: a rule fires on as few as ~30 validation days, whose p1-p99 is nearly the

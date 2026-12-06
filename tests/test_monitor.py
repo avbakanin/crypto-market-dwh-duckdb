@@ -370,3 +370,13 @@ def test_a_failing_monitor_is_reported_and_keeps_its_state(
     # The message is sent once: a second run the same day sends neither again.
     assert screener.main([*args, "--nothing-new-exit-code", "99"], clock=lambda: NOW) == 99
     assert len(sent) == 2
+
+
+def test_the_line_shows_the_disk_and_the_warehouse_size(tmp_path: Path) -> None:
+    warehouse = tmp_path / "w.duckdb"
+    warehouse.write_bytes(b"x" * 2_000_000)
+    text = monitor.storage_text(warehouse)
+    assert text is not None and text.startswith("disk ") and text.endswith("dwh 0.0 GB")
+    assert monitor.storage_text(tmp_path / "missing.duckdb") is None
+    line = monitor.line([], [], [], None, "disk 97 GB free, dwh 14.4 GB")
+    assert line.endswith(" · disk 97 GB free, dwh 14.4 GB · no alerts")

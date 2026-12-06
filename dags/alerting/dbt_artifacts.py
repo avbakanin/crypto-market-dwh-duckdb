@@ -118,6 +118,15 @@ def warning_counts(artifact: Artifact) -> dict[str, tuple[int, str | None]]:
     return counts
 
 
+def late_sources(artifact: Artifact) -> dict[str, str]:
+    """Sources that warned or failed their freshness: name -> their result line."""
+    return {
+        node_name(str(r.get("unique_id", "?"))): result_line(r)
+        for r in artifact.get("results", [])
+        if r.get("status") in (WARN_STATUS, *PROBLEM_STATUSES)
+    }
+
+
 def warning_changes(
     previous: dict[str, int], current: dict[str, int]
 ) -> tuple[list[str], list[str]]:

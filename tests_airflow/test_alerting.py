@@ -365,16 +365,17 @@ def test_run_callback_stays_silent_on_task_failures_and_reports_timeouts() -> No
 
 
 class FakeVariable:
-    def __init__(self, value: Any = None) -> None:
+    def __init__(self, value: Any = None, key: str = callbacks.WARNING_STATE_VARIABLE) -> None:
         self.value = value
         self.sets = 0
+        self.key = key
 
     def get(self, key: str, default: Any = None, deserialize_json: bool = False) -> Any:
-        assert key == callbacks.WARNING_STATE_VARIABLE and deserialize_json
+        assert key == self.key and deserialize_json
         return default if self.value is None else self.value
 
     def set(self, key: str, value: Any, serialize_json: bool = False) -> None:
-        assert key == callbacks.WARNING_STATE_VARIABLE and serialize_json
+        assert key == self.key and serialize_json
         self.value, self.sets = value, self.sets + 1
 
 
@@ -481,3 +482,54 @@ def test_heartbeat_pings_the_configured_url(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setenv("PIPELINE_HEARTBEAT_URL", "")
     with pytest.raises(channels.AlertDeliveryError, match="PIPELINE_HEARTBEAT_URL"):
         callbacks.HeartbeatNotifier().notify({})
+
+
+# --- late sources ---------------------------------------------------------------------
+
+
+def freshness(status: str, table: str, hours: float = 1.0) -> dict:
+    return {
+        "status": status,
+        "unique_id": f"source.crypto_market_dwh.market.{table}",
+        "max_loaded_at": "2026-11-21T00:00:00+00:00",
+        "max_loaded_at_time_ago_in_s": hours * 3600,
+    }
+
+
+def late(target: Path, monkeypatch: pytest.MonkeyPatch, variable: Any, *results: dict) -> None:
+    write(target, "sources.json", run_results(*results, which="source"))
+    monkeypatch.setattr(callbacks, "Variable", variable)
+    callbacks.LateSourceNotifier().notify({"ti": fake_ti("source_freshness")})
+
+
+def test_late_sources_are_warned_and_errored_ones() -> None:
+    artifact = {
+        "results": [freshness("pass", "fred_daily"), freshness("warn", "deribit_dvol_1d", 31)]
+    }
+    assert dbt_artifacts.late_sources(artifact) == {
+        "market.deribit_dvol_1d": "WARN market.deribit_dvol_1d: newest "
+        "2026-11-21T00:00:00+00:00, 31.0 h old"
+    }
+
+
+def test_a_source_turning_late_is_sent_once_and_its_return_too(target, monkeypatch, sent) -> None:
+    variable = FakeVariable([], callbacks.LATE_SOURCES_VARIABLE)
+    late(target, monkeypatch, variable, freshness("warn", "deribit_dvol_1d", 31))
+    assert sent[0].splitlines() == [
+        "⚠️ crypto_pipeline: source late",
+        "run scheduled__2026-11-22T15:07:00+00:00, source_freshness",
+        "WARN market.deribit_dvol_1d: newest 2026-11-21T00:00:00+00:00, 31.0 h old",
+    ]
+    assert variable.value == ["market.deribit_dvol_1d"]
+    late(target, monkeypatch, variable, freshness("warn", "deribit_dvol_1d", 34))
+    assert len(sent) == 1  # still late: no news
+    late(target, monkeypatch, variable, freshness("pass", "deribit_dvol_1d"))
+    assert sent[1].splitlines()[0] == "✅ crypto_pipeline: sources on time"
+    assert sent[1].splitlines()[-1] == "on time again: market.deribit_dvol_1d"
+    assert variable.value == []
+
+
+def test_no_sources_json_no_late_check(target, monkeypatch, sent) -> None:
+    monkeypatch.setattr(callbacks, "Variable", FakeVariable([], callbacks.LATE_SOURCES_VARIABLE))
+    callbacks.LateSourceNotifier().notify({"ti": fake_ti("source_freshness")})
+    assert sent == []

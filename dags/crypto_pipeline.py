@@ -35,6 +35,9 @@ own     check_environment -> extract x8 (in parallel) -> load_raw -> ... (as abo
   gates 3-5 over all; later runs of the week are skipped. After signals and the screener,
   which must not wait for it nor share the memory with it (and the screener has read the
   candidates' registry before the engine appends to it); it runs when they skipped.
+* The watchdog (signals/watchdog.py), next to the extracts: fails the run when the newest
+  export or BTC message is older than 7 hours (runs that skip everything still succeed and
+  ping healthchecks) or the disk is nearly full; reads files only.
 * One writer of the DuckDB file: the tasks run one after another and one run at a time.
 * Alerts (dags/alerting, messages start with "[duckdb]"): a Telegram message when a task
   fails for good (with the failed dbt checks and where their rows are, or the last output
@@ -60,6 +63,7 @@ from airflow.sdk import DAG, TriggerRule
 from alerting.callbacks import (
     build_duration_alert,
     heartbeat,
+    late_source_alert,
     run_failure_alert,
     task_failure_alert,
     warning_digest,
@@ -155,9 +159,13 @@ with DAG(
         retry_delay=timedelta(minutes=5),
     )
     # The default selector (dbt/selectors.yml) matches no source: without --select,
-    # "dbt source freshness" checks nothing and still exits 0.
+    # "dbt source freshness" checks nothing and still exits 0. Binance's sources may fail
+    # the run (error_after); market, CoinMetrics and the events' FRED only warn, and a
+    # late source of any kind is sent once when it turns late and once when it is back.
     source_freshness = project_task(
-        "source_freshness", "dbt source freshness --select source:binance"
+        "source_freshness",
+        "dbt source freshness --select source:binance source:market source:coinmetrics",
+        on_success_callback=late_source_alert,
     )
     # After a successful build: warn-level checks that grew, and a build near its limit.
     dbt_build = project_task(
@@ -213,6 +221,16 @@ with DAG(
         trigger_rule=TriggerRule.NONE_FAILED,
     )
 
+    # What goes silent without failing (signals/watchdog.py): no export or no BTC message
+    # for two runs, a full disk. Next to the extracts, reading files only; its failure
+    # fails the run, so healthchecks gets no ping for it.
+    watchdog = project_task(
+        "watchdog",
+        "python -m signals.watchdog",
+        execution_timeout=timedelta(minutes=2),
+    )
+
+    check_environment >> watchdog
     if extracts:
         check_environment >> extracts >> load_raw
     else:

@@ -30,6 +30,7 @@ LOG_TAIL_LINES = 8
 LOG_WAIT_ATTEMPTS = 5
 LOG_WAIT_S = 0.2
 WARNING_STATE_VARIABLE = "crypto_pipeline_dq_warnings"
+LATE_SOURCES_VARIABLE = "crypto_pipeline_late_sources"
 HEARTBEAT_URL_VAR = "PIPELINE_HEARTBEAT_URL"
 # dbt build: a warning above this, well before the task's execution_timeout (the DAG's
 # default, 20 minutes) fails it.
@@ -209,6 +210,44 @@ def warning_digest_text(
     return "\n".join(lines)
 
 
+class LateSourceNotifier(BaseNotifier):
+    """After "dbt source freshness": a message when a source turns late (warn or error)
+    and when it is on time again. Warnings do not fail the task, and the sources outside
+    Binance only warn (a late DVOL must not stop the forward test), so without this a
+    late source would only show as a missing feature. The late set of the previous call
+    lives in an Airflow Variable and moves on only after the message is sent."""
+
+    def notify(self, context: Context) -> None:
+        ti = context["ti"]
+        artifacts = dbt_artifacts.read_fresh_artifacts(dbt_artifacts.DBT_TARGET, ti.start_date)
+        sources = artifacts.get(dbt_artifacts.SOURCES)
+        if sources is None:
+            self.log.warning("No sources.json from this task: no late-source check")
+            return
+        current = dbt_artifacts.late_sources(sources)
+        previous = Variable.get(LATE_SOURCES_VARIABLE, default=None, deserialize_json=True)
+        text = late_sources_text(ti, current, previous or [])
+        if text is not None:
+            send_telegram(text)
+        if sorted(current) != sorted(previous or []) or previous is None:
+            Variable.set(LATE_SOURCES_VARIABLE, sorted(current), serialize_json=True)
+
+
+def late_sources_text(ti: Any, current: dict[str, str], previous: list[str]) -> str | None:
+    new = sorted(set(current) - set(previous))
+    back = sorted(set(previous) - set(current))
+    if not new and not back:
+        return None
+    lines = [f"⚠️ {ti.dag_id}: source late" if new else f"✅ {ti.dag_id}: sources on time"]
+    lines.append(f"run {ti.run_id}, {ti.task_id}")
+    lines += [current[name] for name in new]
+    lines += [f"on time again: {name}" for name in back]
+    still = sorted(set(current) & set(previous))
+    if still:
+        lines.append(f"still late: {', '.join(still)}")
+    return "\n".join(lines)
+
+
 class BuildDurationNotifier(BaseNotifier):
     """After a successful build: a message when it ran longer than BUILD_WARN_MINUTES,
     with its slowest models, before it reaches the task's limit (a timeout fails it)."""
@@ -254,5 +293,6 @@ class HeartbeatNotifier(BaseNotifier):
 task_failure_alert = TelegramNotifier(task_failure_text)
 run_failure_alert = TelegramNotifier(run_failure_text)
 warning_digest = WarningDigestNotifier()
+late_source_alert = LateSourceNotifier()
 build_duration_alert = BuildDurationNotifier()
 heartbeat = HeartbeatNotifier()

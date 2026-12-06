@@ -1,4 +1,5 @@
-"""Backup of what nothing can rebuild: data/signals and data/research to OneDrive.
+"""Backup of what nothing can rebuild: data/signals, data/research and the landing zone of
+the liquidation collector (data/raw/um_liquidations) to OneDrive.
 
     python -m signals.backup [--target DIR] [--no-telegram]
 
@@ -10,6 +11,9 @@ Per file, by how it is written:
 - append-only (*.jsonl: registry, ledger, engine results, instruments): copied when the
   live file extends its backup (the backup is a prefix of it); a rewritten one is reported;
 - derived (DERIVED: rebuilt every morning from the rest): overwritten.
+- raw batches (RAW_TREES: datasets no API can fetch again, as BTCUSDT's forced orders that
+  btc_v3 is judged on): each complete batch (its _manifest.json written) once, as one zip;
+  never compared again, since a batch is immutable.
 A backed-up file missing from the live tree is reported (the backup keeps it). Copies go
 through a temporary file and a rename. With no problem, monitor/backup.json records the run
 (signals/monitor.py alerts when it is older than BACKUP_MAX_DAYS); with any, a Telegram
@@ -26,6 +30,7 @@ import argparse
 import json
 import os
 import sys
+import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -33,6 +38,8 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TREES = ("signals", "research")  # under data/, each into the target folder of its name
+RAW_TREES = ("raw/um_liquidations",)  # complete batches, one zip each
+MANIFEST_NAME = "_manifest.json"
 ONEDRIVE = Path(os.environ.get("OneDrive", str(Path.home() / "OneDrive")))
 TARGET = ONEDRIVE / "Backups" / "crypto-market-dwh-duckdb"
 DERIVED = frozenset(
@@ -72,8 +79,37 @@ def copy(source: Path, target: Path) -> None:
     os.replace(tmp, target)
 
 
+def zip_batch(batch: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(p for p in batch.rglob("*") if p.is_file()):
+            archive.write(path, path.relative_to(batch).as_posix())
+    os.replace(tmp, target)
+
+
+def backup_raw(data_dir: Path, target: Path, result: Result) -> None:
+    for tree in RAW_TREES:
+        live_root, kept_root = data_dir / tree, target / tree
+        live = (
+            {d.name: d for d in live_root.iterdir() if (d / MANIFEST_NAME).is_file()}
+            if live_root.is_dir()
+            else {}
+        )
+        kept = {p.stem for p in kept_root.glob("*.zip")} if kept_root.is_dir() else set()
+        for name, batch in sorted(live.items()):
+            if name in kept:
+                result.unchanged += 1
+                continue
+            zip_batch(batch, kept_root / f"{name}.zip")
+            result.copied.append(f"{tree}/{name}.zip")
+        for name in sorted(kept - set(live)):
+            result.problems.append(f"{tree}/{name}: in the backup, missing from data/")
+
+
 def backup(data_dir: Path, target: Path) -> Result:
     result = Result()
+    backup_raw(data_dir, target, result)
     for tree in TREES:
         live, kept = files(data_dir / tree), files(target / tree)
         for rel, source in sorted(live.items()):
@@ -103,7 +139,7 @@ def utc_now() -> datetime:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Back up data/signals and data/research.")
+    parser = argparse.ArgumentParser(description="Back up what nothing can rebuild.")
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data")
     parser.add_argument("--target", type=Path, default=TARGET)
     parser.add_argument("--no-telegram", action="store_true")
