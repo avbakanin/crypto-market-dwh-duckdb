@@ -120,7 +120,7 @@ def test_risk_lines_and_survivors(tmp_path: Path) -> None:
     # Rounded down; the range is around the 3-hour close 44,394.
     assert "  4 h ±1.0% (43,950-44,838): long 9.9x / <1x, short 3.2x / 1.0x" in text
     assert "  14 d ±6.6% (41,464-47,324): long 9.9x / <1x, short 3.2x / 1.0x" in text
-    assert "  incl. FOMC 11-06 19:00 (UTC) in the hold" in text
+    assert "  incl. FOMC 11-06 19:00, CPI 11-13 13:30 (UTC) in the hold" in text
     assert text.splitlines()[-2].startswith("Rules: 1 survived the gates")
 
 

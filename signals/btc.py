@@ -55,7 +55,11 @@ def risk_lines(con: duckdb.DuckDBPyConnection, price: float | None = None) -> li
             f"long {lev(r['lev_long_p95'])} / {lev(r['lev_long_p99'])}, "
             f"short {lev(r['lev_short_p95'])} / {lev(r['lev_short_p99'])}"
         )
-    events = sorted({e for v in risk["events_in_window"].dropna() for e in str(v).split(", ")})
+    # Every hold starts at T+1h, so a shorter hold's events (in time order) lead a longer
+    # one's: first-seen order is time order (sorting the text put CPI before an earlier FOMC).
+    events = list(
+        dict.fromkeys(e for v in risk["events_in_window"].dropna() for e in str(v).split(", "))
+    )
     if events:
         lines.append(f"  incl. {', '.join(events)} (UTC) in the hold")
     return lines

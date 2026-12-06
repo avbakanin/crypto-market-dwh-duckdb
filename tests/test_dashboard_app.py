@@ -314,4 +314,4 @@ def test_btc_tab_shows_expected_volatility_and_leverage(
     risk = next(df.value for df in app.dataframe if "hold" in df.value.columns)
     assert risk["hold"].tolist() == ["4 h", "12 h", "24 h", "3 d", "7 d", "14 d"]
     assert risk.iloc[0]["long 95 %"] == "9.9x" and risk.iloc[0]["long 99 %"] == "<1x"
-    assert risk.iloc[5]["events"] == "FOMC 11-06 19:00"
+    assert risk.iloc[5]["events"] == "FOMC 11-06 19:00, CPI 11-13 13:30"

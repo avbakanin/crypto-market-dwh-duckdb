@@ -630,8 +630,9 @@ def make_btc_rows(count: int = 40, labelled: int = 38) -> dict[str, list[dict[st
 def make_btc_risk_rows() -> dict[str, list[dict[str, Any]]]:
     """mart_btc_risk: two decisions (2026-11-05 18:00 and 21:00 UTC) x six horizons. The
     newest: sigma 1 % x the horizon's index (1 .. 6), the 7- and 14-day holds with an FOMC
-    and 10 % more sigma; leverage long 12.5 / 9.9 / 0.5 (p90 / 95 / 99), short 20 / 3.25 /
-    1.0, every horizon. The older decision has sigma 50 %."""
+    (the 14-day one a later CPI too) and 10 % more sigma; leverage long 12.5 / 9.9 / 0.5
+    (p90 / 95 / 99), short 20 / 3.25 / 1.0, every horizon. The older decision has sigma
+    50 %."""
     records = []
     for d, decision in enumerate(
         [datetime(2026, 11, 5, 18, tzinfo=UTC), datetime(2026, 11, 5, 21, tzinfo=UTC)]
@@ -646,7 +647,13 @@ def make_btc_risk_rows() -> dict[str, list[dict[str, Any]]]:
                     "model": "ewma" if h == 336 else "har_log",
                     "sigma": sigma,
                     "sigma_event": sigma * 1.1 if event else sigma,
-                    "events_in_window": "FOMC 11-06 19:00" if event else None,
+                    "events_in_window": (
+                        None
+                        if not event
+                        else "FOMC 11-06 19:00, CPI 11-13 13:30"
+                        if h == 336
+                        else "FOMC 11-06 19:00"
+                    ),
                     **{f"mae_long_p{p}": -0.05 * k for p in (90, 95, 99)},
                     **{f"mae_short_p{p}": -0.06 * k for p in (90, 95, 99)},
                     "lev_long_p90": 12.5,
