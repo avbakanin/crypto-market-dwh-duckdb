@@ -54,7 +54,7 @@ import pandas as pd
 from research import grammar, stats
 from research.config import MAINTENANCE_MARGIN, SEED
 from research.grammar import Rule
-from signals import journal
+from signals import crashes, journal
 from signals.models import create_once
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -740,6 +740,7 @@ def section(
     document: dict,
     current: dict[str, State],
     depth: dict[str, float],
+    crashed: dict[str, float] | None = None,
 ) -> str:
     by_hash = {r["hash"]: r for r in registry}
     logged = [r for r in document["rules"] if r["status"] == ENTRIES]
@@ -760,6 +761,12 @@ def section(
         )
         for g in bets(logged, by_hash)
     ]
+    entries = sorted(
+        (e for r in logged for e in r["entries"]), key=lambda e: (e["turnover_rank"], e["symbol"])
+    )
+    warning = crashes.note(crashed or {}, (e["symbol"] for e in entries))
+    if warning:
+        head += f"\n{warning}"
     return "\n\n".join([head, *blocks])
 
 
@@ -926,5 +933,6 @@ def daily_section(
             return None, True
         symbols = sorted({e["symbol"] for r in result.document["rules"] for e in r["entries"]})
         depth = depth_for(con, today, symbols)
+        crashed = crashes.drops(con, symbols, now)
     registry = effective_registry(candidates_dir)
-    return section(today, registry, result.document, result.states, depth), False
+    return section(today, registry, result.document, result.states, depth, crashed), False

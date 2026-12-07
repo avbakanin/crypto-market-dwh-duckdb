@@ -10,7 +10,7 @@ from typing import Any
 
 import pandas as pd
 
-from signals import journal, registry
+from signals import crashes, journal, registry
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # Research numbers of the source version (docs/signal_research.md).
@@ -48,8 +48,14 @@ def describe(decision: dict[str, Any]) -> str:
     return text
 
 
-def context_notes(decisions: list[dict[str, Any]], features: pd.DataFrame) -> list[str]:
-    """A line per picked coin past +100 % in 7 days or with a hedge above x2 (text only)."""
+def context_notes(
+    decisions: list[dict[str, Any]],
+    features: pd.DataFrame,
+    crashed: dict[str, float] | None = None,
+) -> list[str]:
+    """A line per picked coin past +100 % in 7 days, with a hedge above x2 or crashed from
+    its 14-day high (signals/crashes.py; text only)."""
+    crashed = crashed or {}
     ret_7d = features.set_index("symbol")["ret_7d"] if len(features) else pd.Series(dtype=float)
     notes: dict[str, list[str]] = {}
     for d in decisions:
@@ -64,6 +70,8 @@ def context_notes(decisions: list[dict[str, Any]], features: pd.DataFrame) -> li
                 f"hedge x{d['hedge_ratio']:.2f} > x{EXTREME_HEDGE:.0f}: the {d['hedge_symbol']} "
                 "leg outweighs the coin"
             )
+        if d["symbol"] in crashed:
+            flags.append(f"{crashes.tag(crashed[d['symbol']])} (pump-and-dump?)")
         notes[d["symbol"]] = list(dict.fromkeys(flags))
     return [
         f"⚠️ context {symbol}: {'; '.join(flags)} - an outlier pick, the model is unchanged"

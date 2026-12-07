@@ -32,6 +32,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from signals import crashes
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 WAREHOUSE = PROJECT_ROOT / "warehouse" / "crypto_dwh.duckdb"
 OUT_DIR = PROJECT_ROOT / "data" / "signals" / "screener"
@@ -115,13 +117,15 @@ def pct(value: object) -> str:
     return fmt(value, "+.0%")
 
 
-def describe(row: pd.Series) -> str:
+def describe(row: pd.Series, crashed: dict[str, float] | None = None) -> str:
+    drop = (crashed or {}).get(row["symbol"])
     return (
         f"{row['symbol']} (rank {int(row['turnover_rank'])}): "
         f"funding z {fmt(row['funding_z_30d'], '+.1f')}, "
         f"OI 1d {pct(row['oi_chg_1d'])} 7d {pct(row['oi_chg_7d'])}, "
         f"ret 7d {pct(row['ret_7d'])}, top/global L/S "
         f"{fmt(row['top_position_ls'], '.2f')}/{fmt(row['global_ls'], '.2f')}"
+        + (f" ⚠️ {crashes.tag(drop)}" if drop is not None else "")
     )
 
 
@@ -141,9 +145,9 @@ def market_line(panel: pd.DataFrame) -> str:
     )
 
 
-def message(day: date, panel: pd.DataFrame) -> str:
+def message(day: date, panel: pd.DataFrame, crashed: dict[str, float] | None = None) -> str:
     """One line per coin (in the order of the first rule it meets, then that rule's sort),
-    with the tags of every rule it meets."""
+    with the tags of every rule it meets and a crash from its 14-day high (crashes.py)."""
     lines = [
         f"🔎 CONTEXT, not a signal - market of {day} (data to {day - timedelta(days=1)}, "
         f"{len(panel)} members)",
@@ -154,10 +158,9 @@ def message(day: date, panel: pd.DataFrame) -> str:
         for _, row in matches(panel, rule).iterrows():
             coins.setdefault(row["symbol"], (row, []))[1].append(rule.tag)
     for row, tags in coins.values():
-        lines.append(f"  [{', '.join(tags)}] {describe(row)}")
+        lines.append(f"  [{', '.join(tags)}] {describe(row, crashed)}")
     if len(lines) == 2:
         lines.append("No member meets a rule today.")
-    lines.append("\nUntested rules; history of one: python -m research.event_study")
     return "\n".join(lines)
 
 
@@ -190,7 +193,7 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
     if wait:
         print(f"candidates of {day} wait for complete features")
         return args.nothing_new_exit_code
-    text = message(day, panel)
+    text = message(day, panel, crashes.read_drops(args.warehouse, panel["symbol"], now))
     from signals import btc
 
     btc_block = btc.block(args.warehouse, now)

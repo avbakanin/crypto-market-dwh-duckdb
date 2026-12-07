@@ -521,6 +521,9 @@ def test_context_notes_flag_outlier_picks_once_per_coin() -> None:
     assert pumped == ["⚠️ context C06USDT: 7d return +150% (> +100%) - an outlier pick, "
                       "the model is unchanged"]  # fmt: skip
     assert notify.context_notes([plain], features.iloc[:0]) == []  # no features: no note
+    crashed = notify.context_notes([plain, skipped], features, {"C06USDT": -0.91, "X": -0.9})
+    assert crashed == ["⚠️ context C06USDT: -91% from its 14 d high (pump-and-dump?) - an "
+                       "outlier pick, the model is unchanged"]  # fmt: skip
     text = notify.day_message(DAY, [hedged], "ab" * 32, {"members": 100}, [], notes)
     lines = text.splitlines()
     assert lines[2].startswith("⚠️ context C05USDT") and lines[3] == notify.RESEARCH_NOTE

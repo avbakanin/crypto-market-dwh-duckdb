@@ -59,6 +59,11 @@ def test_message_says_it_is_no_signal_and_skips_empty_rules() -> None:
     assert "Funding cold" not in text
     calm = screener.message(DAY, panel(member("CALM")))
     assert "No member meets a rule today." in calm
+    assert "event_study" not in text and "⚠️" not in text  # no CLI hint in the chat
+    crashed = screener.message(
+        DAY, panel(member("HOT", funding_z_30d=3.2)), {"HOT": -0.88, "CALM": -0.9}
+    )
+    assert crashed.endswith("top/global L/S 1.00/1.00 ⚠️ -88% from its 14 d high")
 
 
 def test_a_coin_of_several_rules_is_one_line_with_their_tags() -> None:

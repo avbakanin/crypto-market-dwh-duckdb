@@ -346,6 +346,15 @@ def test_rules_on_shared_coins_are_one_bet(tmp_path: Path) -> None:
     assert "  exit 2026-12-11 (7d), 2026-12-18 (14d) at 01:00 UTC\n" in blocks[1]
     assert "  size: no book depth for the 5 coins" in blocks[1]
     assert "-> SHORT 7d" in blocks[2] and "-> LONG 7d" in blocks[3]  # alone: the full block
+    assert "crashed" not in text
+    # Crashed coins among today's entries: one line under the head, by turnover rank; a
+    # crashed coin with no entry today is not named.
+    crashed = {"S5USDT": -0.9, "S2USDT": -0.975, "S8USDT": -0.95}
+    text = candidates.section(date(2026, 12, 4), registry, document, current, {}, crashed)
+    assert text.split("\n\n")[0].splitlines()[1] == (
+        "⚠️ crashed from the 14 d high (pump-and-dump?): S2USDT -98%, S5USDT -90% - "
+        "the rules are unchanged"
+    )
     # Two coin pickers sharing coins: one bet, but not on the market; the common coins listed.
     pickers = [rule("pa", "long", ["S1", "S2"], True), rule("pb", "long", ["S2", "S4"], True)]
     text = candidates.section(

@@ -28,7 +28,7 @@ from typing import Any
 import pandas as pd
 
 from research import data
-from signals import daily, journal, models, notify, registry
+from signals import crashes, daily, journal, models, notify, registry
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SIGNALS_DIR = PROJECT_ROOT / "data" / "signals"
@@ -175,7 +175,9 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
     sha = journal.write_day(log_dir, day, decisions, prev_hash, now, context)
     print(f"logged {day}: " + "; ".join(notify.describe(d) for d in decisions))
     if not args.no_telegram:
-        notes = notify.context_notes(decisions, features)
+        picked = [d["symbol"] for d in decisions if d["status"] == journal.TRADE]
+        crashed = crashes.read_drops(args.warehouse, picked, now)
+        notes = notify.context_notes(decisions, features, crashed)
         notify.send(notify.day_message(day, decisions, sha, context, performance, notes))
     for version in untrained:
         if model_file(models_dir, version, block).exists():
