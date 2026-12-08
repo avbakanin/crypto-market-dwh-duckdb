@@ -239,7 +239,9 @@ def events_block(args: argparse.Namespace, now: datetime) -> str | None:
     from signals import events
 
     try:
-        return events.daily_section(args.warehouse, now, args.candidates_dir)
+        return events.daily_section(
+            args.warehouse, now, args.candidates_dir, args.signals_dir / "log"
+        )
     except Exception as error:  # reported in the message, not swallowed
         traceback.print_exc()
         return f"📅 EVENTS failed: {type(error).__name__}: {error}"

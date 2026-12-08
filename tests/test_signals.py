@@ -527,6 +527,7 @@ def test_context_notes_flag_outlier_picks_once_per_coin() -> None:
     text = notify.day_message(DAY, [hedged], "ab" * 32, {"members": 100}, [], notes)
     lines = text.splitlines()
     assert lines[2].startswith("⚠️ context C05USDT") and lines[3] == notify.RESEARCH_NOTE
+    assert "hold 14 d (exit 2026-12-18 01:00 UTC)" in lines[1]  # no ISO "T"
 
 
 def test_performance_lines_read_null_counts_as_zero() -> None:

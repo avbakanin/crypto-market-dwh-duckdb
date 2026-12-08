@@ -2,8 +2,9 @@
 usually followed them (docs/events.md). Context, not a signal.
 
 Reads the marts of the event calendar (fct_market_events, mart_market_event_summary,
-fct_market_event_windows) and the open paper positions (marts.fct_signal_log, the
-candidates' status.json): positions held through an event are listed under it. No event
+fct_market_event_windows) and the open paper positions (marts.fct_signal_log with the
+journal's days it has not loaded yet, the candidates' status.json): positions held through
+an event are listed under it. No event
 today or tomorrow, no block. The numbers come from dbt (mart_market_event_summary); this
 module only picks and formats them, for the message and for the MCP server's `events`.
 """
@@ -11,6 +12,7 @@ module only picks and formats them, for the message and for the MCP server's `ev
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -82,9 +84,17 @@ def aware(value: Any) -> datetime:
     return datetime.fromisoformat(str(value)).astimezone(UTC)
 
 
-def positions(con: Any, candidates_status: dict[str, Any]) -> list[Position]:
+def side_text(side: Any, hedge_ratio: Any) -> str:
+    return f"{side}, hedged" if (hedge_ratio or 0) > 0 else str(side)
+
+
+def positions(
+    con: Any, candidates_status: dict[str, Any], journal_rows: Iterable[dict[str, Any]] = ()
+) -> list[Position]:
     """Open paper positions: forward-test trades without an outcome, candidate entries not
-    closed (their exit: decision day + horizon, at the entry hour)."""
+    closed (their exit: decision day + horizon, at the entry hour). The mart is built
+    before the day's decisions are logged: `journal_rows` (journal.read_all) adds the
+    trades of days newer than the mart's newest."""
     log = con.execute(
         "select decision_date, symbol, side, hedge_ratio, planned_exit_time "
         "from marts.fct_signal_log where status = 'trade' and outcome_status = 'open'"
@@ -93,12 +103,25 @@ def positions(con: Any, candidates_status: dict[str, Any]) -> list[Position]:
         Position(
             "forward test",
             str(r.symbol),
-            f"{r.side}, hedged" if (r.hedge_ratio or 0) > 0 else str(r.side),
+            side_text(r.side, r.hedge_ratio),
             entry_time(r.decision_date),
             aware(r.planned_exit_time),
         )
         for r in log.itertuples()
     ]
+    newest = con.execute("select max(decision_date) from marts.fct_signal_log").fetchone()[0]
+    for r in journal_rows:
+        if r.get("status") != "trade" or (newest is not None and r["decision_date"] <= newest):
+            continue
+        out.append(
+            Position(
+                "forward test",
+                r["symbol"],
+                side_text(r["side"], r.get("hedge_ratio")),
+                entry_time(r["decision_date"]),
+                aware(r["exit_time"]),
+            )
+        )
     for e in candidates_status.get("entries", []):
         if e.get("closed"):
             continue
@@ -276,11 +299,16 @@ def section(now: datetime, cal: Calendar, held: list[Position]) -> str | None:
     return "\n".join(lines)
 
 
-def daily_section(warehouse: Path, now: datetime, candidates_dir: Path) -> str | None:
-    """The block from the warehouse (the screener's morning run)."""
+def daily_section(
+    warehouse: Path, now: datetime, candidates_dir: Path, log_dir: Path | None = None
+) -> str | None:
+    """The block from the warehouse (the screener's morning run); `log_dir`, the forward
+    test's journal, adds the day logged after the build."""
     from research import engine
+    from signals import journal
 
+    rows = journal.read_all(log_dir) if log_dir is not None and log_dir.is_dir() else []
     with engine.connect(warehouse) as con:
         cal = load(con)
-        held = positions(con, read_status(candidates_dir))
+        held = positions(con, read_status(candidates_dir), rows)
     return section(now, cal, held)

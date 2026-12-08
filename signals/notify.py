@@ -42,7 +42,8 @@ def describe(decision: dict[str, Any]) -> str:
             f" + {decision['hedge_side'].upper()} {decision['hedge_symbol']}"
             f" x{decision['hedge_ratio']:.2f} of its notional"
         )
-    text += f", hold {decision['horizon_days']} d (exit {decision['exit_time'][:16]} UTC)"
+    exit_time = decision["exit_time"][:16].replace("T", " ")
+    text += f", hold {decision['horizon_days']} d (exit {exit_time} UTC)"
     if decision.get("stop_loss"):
         text += f", close both if {decision['symbol']} moves {decision['stop_loss']:.0%} against"
     return text

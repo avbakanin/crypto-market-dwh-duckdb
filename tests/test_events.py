@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -141,6 +141,27 @@ def test_positions_read_from_the_log_and_the_candidates(tmp_path: Path) -> None:
             ]
         }  # fmt: skip
         held = ev.positions(con, status)
+        # The day logged after the build: its trades come from the journal; a day the mart
+        # has is not counted twice.
+        journal_rows = [
+            {"decision_date": date(2026, 12, 2), "status": "trade", "symbol": "AAAUSDT",
+             "side": "long", "hedge_ratio": 0.4, "exit_time": "2026-12-16T01:00:00+00:00"},
+            {"decision_date": date(2026, 12, 3), "status": "trade", "symbol": "EEEUSDT",
+             "side": "short", "hedge_ratio": 0.0, "exit_time": "2026-12-17T01:00:00+00:00"},
+            {"decision_date": date(2026, 12, 3), "status": "no_trade", "reason": "max_open"},
+        ]  # fmt: skip
+        added = ev.positions(con, status, journal_rows)
+    assert added == [
+        *held[:1],
+        ev.Position(
+            "forward test",
+            "EEEUSDT",
+            "short",
+            datetime(2026, 12, 3, 1, tzinfo=UTC),
+            datetime(2026, 12, 17, 1, tzinfo=UTC),
+        ),
+        *held[1:],
+    ]
     assert held == [
         ev.Position(
             "forward test",
