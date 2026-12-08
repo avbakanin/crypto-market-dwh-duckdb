@@ -33,12 +33,20 @@ MAX_PARTS = 4
 TIMEOUT_S = 10.0
 PING_ATTEMPTS = 3
 PING_PAUSE_S = 5.0
+# An unreachable Telegram is retried (a timeout at 09:28 UTC on 2026-12-08 failed the run
+# and its own alert); a refusal is not. A timeout after delivery may send a message twice:
+# better than none.
+SEND_PAUSES_S = (10.0, 30.0)  # attempts = pauses + 1
 
 Opener = Callable[..., Any]
 
 
 class AlertDeliveryError(RuntimeError):
     """An alert did not reach its channel. The message never contains the secret."""
+
+
+class Unreachable(AlertDeliveryError):
+    """No answer from the channel: worth another attempt."""
 
 
 def _required(env: Mapping[str, str], name: str) -> str:
@@ -72,15 +80,24 @@ def send_telegram(
     text: str,
     env: Mapping[str, str] = os.environ,
     urlopen: Opener = urllib.request.urlopen,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     """Send plain text after MESSAGE_PREFIX (no parse mode: underscores in test names would
     break Markdown); a text over Telegram's limit goes as several messages, each with the
-    prefix, in order (split_text)."""
+    prefix, in order (split_text). A part Telegram does not answer is sent again after
+    each of SEND_PAUSES_S."""
     token = _required(env, "TELEGRAM_BOT_TOKEN")
     chat_id = _required(env, "TELEGRAM_CHAT_ID")
     api = env.get("TELEGRAM_API_URL") or TELEGRAM_API
     for part in split_text(text, MAX_TEXT - len(MESSAGE_PREFIX)):
-        _send(MESSAGE_PREFIX + part, token, chat_id, api, urlopen)
+        for pause in (*SEND_PAUSES_S, None):
+            try:
+                _send(MESSAGE_PREFIX + part, token, chat_id, api, urlopen)
+                break
+            except Unreachable:
+                if pause is None:
+                    raise
+                sleep(pause)
 
 
 def _send(message: str, token: str, chat_id: str, api: str, urlopen: Opener) -> None:
@@ -104,7 +121,7 @@ def _send(message: str, token: str, chat_id: str, api: str, urlopen: Opener) -> 
     except (OSError, ValueError) as error:
         # URLError is an OSError; its reason names the host at most, but stay safe.
         detail = f"{type(error).__name__}: {error}".replace(token, "***")
-        raise AlertDeliveryError(f"Telegram is unreachable: {detail}") from None
+        raise Unreachable(f"Telegram is unreachable: {detail}") from None
     if not reply.get("ok"):
         raise AlertDeliveryError("Telegram did not accept the message")
 

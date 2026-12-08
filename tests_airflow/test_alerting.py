@@ -228,11 +228,35 @@ def test_refusal_names_the_reason_but_never_the_token() -> None:
     assert raised.value.__cause__ is None and raised.value.__suppress_context__
 
 
-def test_unreachable_api_never_shows_the_token() -> None:
+def test_unreachable_api_is_retried_then_fails_without_the_token() -> None:
     error = urllib.error.URLError(f"cannot reach /bot{TOKEN}/sendMessage")
+    pauses: list[float] = []
+    opener = FakeOpener(error=error)
     with pytest.raises(channels.AlertDeliveryError, match="unreachable") as raised:
-        channels.send_telegram("x", ENV, FakeOpener(error=error))
+        channels.send_telegram("x", ENV, opener, pauses.append)
     assert TOKEN not in str(raised.value)
+    assert pauses == list(channels.SEND_PAUSES_S)
+    assert len(opener.requests) == len(channels.SEND_PAUSES_S) + 1
+
+
+def test_a_timeout_then_an_answer_sends_once_more_only() -> None:
+    class Flaky(FakeOpener):
+        def __call__(self, request: Any, timeout: float) -> io.BytesIO:
+            self.error = TimeoutError("timed out") if not self.requests else None
+            return super().__call__(request, timeout)
+
+    pauses: list[float] = []
+    opener = Flaky()
+    channels.send_telegram("hello", ENV, opener, pauses.append)
+    assert len(opener.requests) == 2 and pauses == [channels.SEND_PAUSES_S[0]]
+
+
+def test_a_refusal_is_not_retried() -> None:
+    refusal = urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(b"{}"))  # type: ignore[arg-type]
+    opener = FakeOpener(error=refusal)
+    with pytest.raises(channels.AlertDeliveryError, match="refused"):
+        channels.send_telegram("x", ENV, opener, lambda s: pytest.fail("no pause"))
+    assert len(opener.requests) == 1
 
 
 def test_reply_without_ok_is_a_failure() -> None:
