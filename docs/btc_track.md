@@ -321,7 +321,8 @@ long or short survives, per 3-hourly decision: `mart_btc_risk` (exported; the BT
   variance unread). Rule fixed before the test: HAR unless EWMA's QLIKE is > 5 % lower.
   The chosen model is refit on 2016-01 .. 2025-06. A longer hold's variance is at least a
   shorter one's (a running maximum over the holds).
-- **Events**: an FOMC or CPI release inside the hold adds (ratio² - 1) x its window of normal
+- **Events**: an FOMC or CPI release inside the hold, [entry, exit) (a release at the entry
+  hour is in the trade, one at the exit hour is not), adds (ratio² - 1) x its window of normal
   hourly variance, the ratio being BTC's mean absolute return after such releases against
   ordinary days (`mart_market_event_summary`: FOMC 2.5 over 4 h, 1.6 over 24 h; CPI 1.5 /
   1.2): the 4-hour ratio for a hold under 24 hours, else the larger effect.

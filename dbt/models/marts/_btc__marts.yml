@@ -138,20 +138,21 @@ unit_tests:
     description: >
       Two decisions, HAR at 4 hours (coefficients 0: variance 4) and EWMA at 24 hours: the
       first's EWMA variance (0.24) is lifted to the 4-hour one (non-decreasing in the
-      horizon), the second's (24) is not. An FOMC at exactly entry + 4 h is inside the
-      first decision's trades (lifting the 4-hour variance by (2^2 - 1) x 4 normal hours to
-      16, the 24-hour one by the larger (1.5^2 - 1) x 24 to 9, then to the 4-hour 16 by the
-      running maximum) and at exactly the entry of the
-      second, so outside; a CPI whose ratios are below 1 adds nothing but is listed; an
-      NFP has no ratio and is ignored. MAE = z x sigma_event, leverage 1 / (|MAE| + 1 %);
-      the long's 95 % z is shallower at 24 hours (-1 against -2): the first decision keeps
-      the 4-hour move (-8) at 24 hours, the second its own (-sqrt(24), deeper than -4).
+      horizon), the second's (24) is not. The hold is [entry, exit): an FOMC at exactly the
+      first decision's 4-hour exit is outside that trade but inside its 24-hour one (24 +
+      the larger (1.5^2 - 1) x 24 = 54); at exactly the second's entry it is inside both
+      (the 4-hour variance + (2^2 - 1) x 4 normal hours = 16, the 24-hour one 4 + 30 x 4 / 24
+      = 9, lifted to 16 by the running maximum); a CPI whose ratios are below 1 adds nothing
+      but is listed; an NFP has no ratio and is ignored. MAE = z x sigma_event, leverage
+      1 / (|MAE| + 1 %); the long's 95 % z is shallower at 24 hours (-1 against -2): the
+      second decision keeps the 4-hour move (-8) at 24 hours, the first its own (-sqrt(54),
+      deeper than -4).
     model: mart_btc_risk
     given:
       - input: ref('int_btc__rv_3h')
         rows:
-          - {decision_time: "2026-12-09 12:00:00+00:00", rv_24h: 1.0, rv_168h: 1.0, rv_720h: 1.0, ewma_r2: 0.01}
-          - {decision_time: "2026-12-09 16:00:00+00:00", rv_24h: 1.0, rv_168h: 1.0, rv_720h: 1.0, ewma_r2: 1.0}
+          - {decision_time: "2026-12-09 12:00:00+00:00", rv_24h: 1.0, rv_168h: 1.0, rv_720h: 1.0, ewma_r2: 1.0}
+          - {decision_time: "2026-12-09 16:00:00+00:00", rv_24h: 1.0, rv_168h: 1.0, rv_720h: 1.0, ewma_r2: 0.01}
       - input: ref('btc_vol_model')
         rows:
           - {horizon_hours: 4, model: har_log, a: 0.0, b_day: 0.0, b_week: 0.0, b_month: 0.0, resid_var: 0.0}
@@ -189,8 +190,8 @@ unit_tests:
             -3.0 * sigma_event as mae_short_p95, 1 / (3.0 * sigma_event + 0.01) as lev_short_p95,
             -4.5 * sigma_event as mae_short_p99, 1 / (4.5 * sigma_event + 0.01) as lev_short_p99
         from (values
-            ('2026-12-09 12:00:00+00', 4, 'har_log', 2.0, 4.0, 'FOMC 12-09 17:00', -8.0),
-            ('2026-12-09 12:00:00+00', 24, 'ewma', 2.0, 4.0, 'FOMC 12-09 17:00, CPI 12-10 08:30', -8.0),
-            ('2026-12-09 16:00:00+00', 4, 'har_log', 2.0, 2.0, null, -4.0),
-            ('2026-12-09 16:00:00+00', 24, 'ewma', sqrt(24.0), sqrt(24.0), 'CPI 12-10 08:30', -sqrt(24.0))
+            ('2026-12-09 12:00:00+00', 4, 'har_log', 2.0, 2.0, null, -4.0),
+            ('2026-12-09 12:00:00+00', 24, 'ewma', sqrt(24.0), sqrt(54.0), 'FOMC 12-09 17:00, CPI 12-10 08:30', -sqrt(54.0)),
+            ('2026-12-09 16:00:00+00', 4, 'har_log', 2.0, 4.0, 'FOMC 12-09 17:00', -8.0),
+            ('2026-12-09 16:00:00+00', 24, 'ewma', 2.0, 4.0, 'FOMC 12-09 17:00, CPI 12-10 08:30', -8.0)
         ) as t (decision_time, horizon_hours, model, sigma, sigma_event, events_in_window, long95)

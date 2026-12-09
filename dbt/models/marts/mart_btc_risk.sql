@@ -79,9 +79,11 @@ events as (
             order by e.event_time_utc
         ) as events_in_window
     from forecasts as f
+    -- [entry, exit): the reaction follows the release, so one at the entry hour is inside the
+    -- hold and one at the exit hour is not.
     inner join {{ ref('fct_market_events') }} as e
-        on e.event_time_utc > f.decision_time + interval 1 hour
-        and e.event_time_utc <= f.decision_time + interval 1 hour + to_hours(f.horizon_hours)
+        on e.event_time_utc >= f.decision_time + interval 1 hour
+        and e.event_time_utc < f.decision_time + interval 1 hour + to_hours(f.horizon_hours)
     inner join ratios as r on r.event_type = e.event_type
     group by all
 
