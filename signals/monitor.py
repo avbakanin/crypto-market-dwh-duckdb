@@ -42,6 +42,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ingestion.files import write_atomic
 from research import config, engine
 from research.grammar import Rule
 from signals import candidates, journal, models
@@ -630,4 +631,4 @@ def daily(warehouse: Path, now: datetime, signals_dir: Path, candidates_dir: Pat
 def save_state(signals_dir: Path, state: dict) -> None:
     monitor_dir = signals_dir / "monitor"
     monitor_dir.mkdir(parents=True, exist_ok=True)
-    (monitor_dir / "state.json").write_bytes((json.dumps(state, indent=1) + "\n").encode())
+    write_atomic(monitor_dir / "state.json", (json.dumps(state, indent=1) + "\n").encode())

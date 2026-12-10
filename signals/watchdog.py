@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from ingestion.files import write_atomic
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MARTS_DIR = PROJECT_ROOT / "data" / "marts"
 BTC_DIR = PROJECT_ROOT / "data" / "signals" / "btc"
@@ -150,7 +152,7 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], datetime] = utc_
             notify.send(text)
     if next_state != state:
         args.state.parent.mkdir(parents=True, exist_ok=True)
-        args.state.write_bytes((json.dumps(next_state) + "\n").encode())
+        write_atomic(args.state, (json.dumps(next_state) + "\n").encode())
     for problem in found.problems:
         print(f"PROBLEM: {problem}")
     return 1 if found.problems else 0

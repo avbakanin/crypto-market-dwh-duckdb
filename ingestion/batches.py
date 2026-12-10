@@ -16,6 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
 
+from ingestion.files import write_atomic
+
 BATCH_ID_FORMAT = "%Y%m%dT%H%M%SZ"  # UTC as-of moment: sorts chronologically, safe in paths
 BATCH_ID_PATTERN = re.compile(r"\d{8}T\d{6}Z")
 MANIFEST_NAME = "_manifest.json"
@@ -42,7 +44,8 @@ def is_batch_id(value: str) -> bool:
 
 
 def write_manifest(batch_dir: Path, manifest: Manifest) -> None:
-    (batch_dir / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    """The manifest marks the batch complete: written whole or not at all."""
+    write_atomic(batch_dir / MANIFEST_NAME, json.dumps(manifest, indent=2).encode())
 
 
 def read_manifest(batch_dir: Path) -> Manifest:

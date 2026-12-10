@@ -34,6 +34,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ingestion.batches import MANIFEST_NAME, batch_id_for, complete_batches, is_batch_id
+from ingestion.files import write_atomic
 from ingestion.settings import PROJECT_ROOT, warehouse_path
 from ingestion.warehouse import connect
 
@@ -210,7 +211,7 @@ def write_export(
         "database": database,  # lineage: which warehouse file
         "tables": tables,
     }
-    (export_dir / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    write_atomic(export_dir / MANIFEST_NAME, json.dumps(manifest, indent=2).encode())
     return manifest
 
 
