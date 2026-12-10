@@ -370,7 +370,8 @@ CONTEXT, not a signal. Its parts:
 - when BTC is down 15 % or more in 14 days: the crashes before the holdout (14 days down
   25 %, 45 days apart) and what followed;
 - which rules fire: none, since no BTC rule passed its gates (btc_v1 0 of 3 360, btc_v2 0
-  of 26 with the power to be tested), and a line for btc_v3 (forward only, below);
+  of 26 with the power to be tested; later messages of the day say only "Rules: none
+  fires."), and a line for btc_v3 (forward only, below);
 - in the day's first message, once 20 holds have closed: the leverage check (below);
 - MVRV missing for D-2 (CoinMetrics late) reads "MVRV - (CoinMetrics of D-2 not in yet)".
 

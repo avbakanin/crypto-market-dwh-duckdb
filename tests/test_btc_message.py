@@ -184,7 +184,8 @@ def test_later_messages_of_the_day_leave_out_the_similar_days_and_crashes(
     assert bm.main(args, clock=lambda: T + timedelta(minutes=10)) == 0
     assert "Most similar days" not in sent[1] and "Crashes" not in sent[1]
     assert sent[1].splitlines()[:4] == sent[0].splitlines()[:4]  # the state stays
-    assert sent[1].splitlines()[-2] == bm.NO_RULES
+    assert sent[0].splitlines()[-2] == bm.NO_RULES  # in full once a day
+    assert sent[1].splitlines()[-2] == bm.NO_RULES_SHORT
 
 
 def test_a_missing_mvrv_says_coinmetrics_is_late(tmp_path: Path) -> None:

@@ -8,7 +8,8 @@ Run from repo root after dbt (the DAG's btc_message task):
 
 One message per decision time T: data/signals/btc/<T>.txt is written after sending, and a T
 with its file is not sent again (nothing new). The first message of a UTC day is the full
-one; later ones that day leave out the similar days, the crashes and the leverage check.
+one; later ones that day leave out the similar days, the crashes and the leverage check,
+and shorten the rules line to "Rules: none fires.".
 The past it compares with ends before the holdout (research.config.HOLDOUT_START): decisions
 whose 30 days of outcomes end before it, so the holdout stays unread.
 
@@ -62,6 +63,7 @@ NO_RULES = (
     "Rules: none fires - no BTC rule passed its gates (btc_v1: 0 of 3 360; btc_v2: 0 of 26 "
     "had the power to be tested)."
 )
+NO_RULES_SHORT = "Rules: none fires."  # later messages of the day: the gates run daily
 
 
 def pct(value: Any, signed: bool = True) -> str:
@@ -207,13 +209,14 @@ def crash_lines(past: pd.DataFrame, day: dict[str, Any]) -> list[str]:
     return lines
 
 
-def rules_line(engine_dir: Path = ENGINE_DIR) -> str:
-    """Survivors of every recorded BTC engine run; none so far."""
+def rules_line(engine_dir: Path = ENGINE_DIR, full: bool = True) -> str:
+    """Survivors of every recorded BTC engine run; none so far (said in full in the day's
+    first message only, as the gates do not change within a day)."""
     survivors = []
     for path in sorted(engine_dir.glob("*/survivors.json")):
         survivors += json.loads(path.read_text(encoding="utf-8"))
     if not survivors:
-        return NO_RULES
+        return NO_RULES if full else NO_RULES_SHORT
     names = ", ".join(s["text"] for s in survivors)
     return f"Rules: {len(survivors)} survived the gates, not wired as candidates yet: {names}"
 
@@ -384,7 +387,8 @@ def compose(
     journal: list[dict] | None = None,
 ) -> tuple[datetime, str, dict]:
     """(decision time, text, journal record) of the newest decision; LookupError without
-    one. Not full: no similar days, crashes nor leverage check (they change slowly)."""
+    one. Not full: no similar days, crashes nor leverage check (they change slowly), and the
+    short rules line."""
     found = latest(con)
     if found is None:
         raise LookupError("no BTC decision with its day's features")
@@ -406,7 +410,7 @@ def compose(
         check = leverage_check(journal, found_labels)
         if check is not None:
             lines.append(check)
-    lines.append(rules_line(engine_dir))
+    lines.append(rules_line(engine_dir, full))
     lines.append(v3_line(journal, fired, found_labels, moment.date()))
     record = journal_record(moment, hour, day, risk_frame(con), liq, fired)
     return moment, "\n".join(lines), record
