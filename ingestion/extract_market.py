@@ -45,7 +45,7 @@ from typing import Any
 import requests
 
 from ingestion.batches import BatchWriter, high_water_marks
-from ingestion.extract_cli import exit_code, parse_extract_args
+from ingestion.extract_cli import exit_code, extract_each, parse_extract_args
 from ingestion.settings import LANDING_ZONE_DIR
 
 DAY_MS = 86_400_000
@@ -267,13 +267,15 @@ def extract_coinmetrics(
 
 
 def extract_all(client: HttpClient, now_ms: int) -> list[Path]:
-    written = [
-        extract_dvol(client, now_ms),
-        extract_stablecoins(client, now_ms),
-        extract_fred(client, now_ms),
-        extract_coinmetrics(client, now_ms),
-    ]
-    return [b for b in written if b is not None]
+    """Every source; one that fails does not stop the others (extract_cli.extract_each)."""
+    return extract_each(
+        [
+            ("DVOL", lambda: extract_dvol(client, now_ms)),
+            ("Stablecoins", lambda: extract_stablecoins(client, now_ms)),
+            ("FRED", lambda: extract_fred(client, now_ms)),
+            ("CoinMetrics", lambda: extract_coinmetrics(client, now_ms)),
+        ]
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

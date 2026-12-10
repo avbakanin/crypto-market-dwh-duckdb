@@ -31,7 +31,7 @@ import time
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Protocol, TextIO
 
 from ingestion.batches import MANIFEST_NAME, BatchWriter, batch_id_for
 from ingestion.settings import LANDING_ZONE_DIR, OWN, pipeline_mode
@@ -45,6 +45,11 @@ HEARTBEAT_S = 20  # every connected minute gets at least two records
 SEAL_GRACE_MS = 90_000  # the writer has moved to the next hour by then (heartbeats)
 SEAL_CHECK_S = 30
 RECONNECT_MAX_S = 60
+# A connection that stays open but brings nothing is dead: the heartbeats are our own timer,
+# so its hours would count as connected and quiet, lowering the 30-day medians btc_v3
+# compares against. Over 2026-11-28 .. 12-10 the longest wait between two messages of the
+# whole market was 5.9 min (p99 21 s).
+SILENCE_S = 600
 SPOOL_FORMAT = "%Y%m%dT%H"
 
 
@@ -183,6 +188,26 @@ async def heartbeat(spool: Spool) -> None:
         spool.write({"r": now_ms(), "c": "alive"})
 
 
+class StreamSilent(RuntimeError):
+    """The connection is open, but no message came for SILENCE_S."""
+
+
+class Receiver(Protocol):
+    async def recv(self) -> str | bytes: ...
+
+
+async def pump(ws: Receiver, spool: Spool, silence_s: float = SILENCE_S) -> None:
+    """Spool the stream's liquidations until the connection ends or falls silent."""
+    while True:
+        try:
+            raw = await asyncio.wait_for(ws.recv(), silence_s)
+        except TimeoutError:
+            raise StreamSilent(f"no message for {silence_s:g} s") from None
+        message = json.loads(raw)
+        if message.get("e") == "forceOrder":
+            spool.write({"r": now_ms(), "m": message})
+
+
 async def stream_once(spool: Spool) -> None:
     import websockets  # the collector's own dependency: the batch extracts never need it
 
@@ -190,10 +215,7 @@ async def stream_once(spool: Spool) -> None:
         spool.write({"r": now_ms(), "c": "open"})
         beat = asyncio.create_task(heartbeat(spool))
         try:
-            async for raw in ws:
-                message = json.loads(raw)
-                if message.get("e") == "forceOrder":
-                    spool.write({"r": now_ms(), "m": message})
+            await pump(ws, spool)
         finally:
             beat.cancel()
 

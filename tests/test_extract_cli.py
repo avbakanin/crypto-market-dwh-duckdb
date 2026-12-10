@@ -15,7 +15,7 @@ from ingestion import (
     extract_long_short,
     extract_open_interest,
 )
-from ingestion.extract_cli import parse_extract_args
+from ingestion.extract_cli import extract_each, parse_extract_args
 
 SKIP = 99  # what the Airflow DAG asks for; BashOperator reports it as skipped
 
@@ -104,3 +104,36 @@ def test_exit_code_range_edges_are_accepted(code: int) -> None:
 def test_exit_code_outside_a_byte_is_rejected(code: int) -> None:
     with pytest.raises(SystemExit):
         parse_extract_args("x", ["--nothing-new-exit-code", str(code)])
+
+
+def test_extract_each_goes_on_past_a_failed_source(capsys: pytest.CaptureFixture[str]) -> None:
+    """A free source that is down is reported and skipped: the others still write their
+    batches, so load_raw and the rest of the run are not held back."""
+
+    def down() -> Path | None:
+        raise ConnectionError("DefiLlama is down")
+
+    written = extract_each(
+        [("A", lambda: Path("a")), ("B", down), ("C", lambda: None), ("D", lambda: Path("d"))]
+    )
+    assert written == [Path("a"), Path("d")]
+    out = capsys.readouterr().out
+    assert "WARNING: B failed" in out and "DefiLlama is down" in out
+
+
+def test_market_and_events_extracts_isolate_their_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ingestion import extract_events as ee
+    from ingestion import extract_market as em
+
+    def down(*args: object, **kwargs: object) -> Path | None:
+        raise RuntimeError("source down")
+
+    monkeypatch.setattr(em, "extract_dvol", down)
+    monkeypatch.setattr(em, "extract_stablecoins", lambda client, now_ms: Path("stable"))
+    monkeypatch.setattr(em, "extract_fred", down)
+    monkeypatch.setattr(em, "extract_coinmetrics", lambda client, now_ms: Path("cm"))
+    assert em.extract_all(None, 0) == [Path("stable"), Path("cm")]  # type: ignore[arg-type]
+
+    monkeypatch.setattr(ee, "extract_vintages", down)
+    monkeypatch.setattr(ee, "extract_release_dates", lambda api, now_ms: Path("dates"))
+    assert ee.extract_all(None, 0) == [Path("dates")]  # type: ignore[arg-type]

@@ -34,7 +34,7 @@ from typing import Any
 import requests
 
 from ingestion.batches import BatchWriter, complete_batches, high_water_marks
-from ingestion.extract_cli import exit_code, parse_extract_args
+from ingestion.extract_cli import exit_code, extract_each, parse_extract_args
 from ingestion.extract_market import HttpClient, SourceError, day_ms
 from ingestion.settings import LANDING_ZONE_DIR
 
@@ -159,8 +159,13 @@ def extract_release_dates(
 
 
 def extract_all(api: FredApi, now_ms: int) -> list[Path]:
-    written = [extract_vintages(api, now_ms), extract_release_dates(api, now_ms)]
-    return [b for b in written if b is not None]
+    """Both lists; one that fails does not stop the other (extract_cli.extract_each)."""
+    return extract_each(
+        [
+            ("Vintages", lambda: extract_vintages(api, now_ms)),
+            ("Release dates", lambda: extract_release_dates(api, now_ms)),
+        ]
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

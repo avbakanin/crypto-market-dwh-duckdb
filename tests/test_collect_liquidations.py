@@ -3,6 +3,7 @@ batches (crash cases included), and a sealed batch reconciling in RAW."""
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 from datetime import UTC, datetime
@@ -148,3 +149,28 @@ def test_collector_refuses_a_landing_zone_it_does_not_own(
 ) -> None:
     monkeypatch.setenv("PIPELINE_MODE", "follow")
     assert cl.main() == 2
+
+
+class FakeSocket:
+    """Serves the given messages, then stays open and silent."""
+
+    def __init__(self, messages: list[dict[str, Any]]) -> None:
+        self.messages = [json.dumps(m) for m in messages]
+
+    async def recv(self) -> str:
+        if self.messages:
+            return self.messages.pop(0)
+        await asyncio.sleep(3600)
+        raise AssertionError("unreachable")
+
+
+def test_a_silent_open_connection_ends_the_stream(tmp_path: Path) -> None:
+    """Our heartbeats would count a dead stream's hours as connected and quiet: a
+    connection that brings nothing for SILENCE_S is dropped (and reconnected)."""
+    spool = cl.Spool(tmp_path)
+    order = {"e": "forceOrder", "o": {"s": "BTCUSDT", "T": 1}}
+    with pytest.raises(cl.StreamSilent, match="no message for 0.05 s"):
+        asyncio.run(cl.pump(FakeSocket([order, {"e": "other"}]), spool, silence_s=0.05))
+    spool.close()
+    lines = [json.loads(x) for p in tmp_path.iterdir() for x in p.read_text().splitlines()]
+    assert [line["m"] for line in lines] == [order]  # only the liquidation is spooled
