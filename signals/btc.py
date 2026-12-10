@@ -30,7 +30,7 @@ def risk_lines(con: duckdb.DuckDBPyConnection, price: float | None = None) -> li
     """Expected move (1 sigma, with the FOMC / CPI inside the hold; the price range at
     `price`) and the leverage a long or short survived with 95 / 99 % probability, per
     horizon; [] without mart_btc_risk. A hold whose forecast is floored at the shorter
-    hold's (the running maximum: its own model forecasts less) reads "≥±"."""
+    hold's (the running maximum: its own model forecasts less) reads "at least ±"."""
     found = con.execute(
         "select count(*) from information_schema.tables where table_name = ?", [marts.BTC_RISK]
     ).fetchone()
@@ -47,7 +47,7 @@ def risk_lines(con: duckdb.DuckDBPyConnection, price: float | None = None) -> li
         floored = previous is not None and abs(r["sigma"] - previous) <= FLOOR_TOLERANCE
         previous = r["sigma"]
         sigma = r["sigma_event"]
-        move = f"{'≥' if floored else ''}±{sigma:.1%}"
+        move = f"{'at least ' if floored else ''}±{sigma:.1%}"
         if price:
             move += f" ({price * (1 - sigma):,.0f}-{price * (1 + sigma):,.0f})"
         lines.append(

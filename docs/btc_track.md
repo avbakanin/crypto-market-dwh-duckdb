@@ -363,7 +363,7 @@ CONTEXT, not a signal. Its parts:
   interest, premium;
 - expected move with its price range and the leverage a long or a short survives at
   95 / 99 % (`mart_btc_risk`, events in the window included); a hold whose own forecast is
-  below the shorter hold's reads "≥±" (the running maximum floors it);
+  below the shorter hold's reads "at least ±" (the running maximum floors it);
 - the 5 most similar days before the holdout (z-distance on the 30-day return, vs SMA 200,
   drawdown, volatility, MVRV; 14 days apart) with their next 7 / 14 days long and 30 days
   price, and the median of the 10 nearest against every day's;

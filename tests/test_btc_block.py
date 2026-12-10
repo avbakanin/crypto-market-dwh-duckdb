@@ -57,7 +57,7 @@ def test_a_floored_forecast_reads_at_least(con: duckdb.DuckDBPyConnection) -> No
     lines = btc.risk_lines(con)
     assert lines[0] == "Expected move (1 sigma) · leverage surviving 95 / 99 %:"
     assert lines[5].startswith("  7 d ±5.5%: ")
-    assert lines[6].startswith("  14 d ≥±5.5%: ")  # its sigma is the 7-day one
+    assert lines[6].startswith("  14 d at least ±5.5%: ")  # its sigma is the 7-day one
 
 
 def test_no_block_before_the_day_has_features(con: duckdb.DuckDBPyConnection) -> None:
