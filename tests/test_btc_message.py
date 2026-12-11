@@ -87,7 +87,8 @@ def test_message_has_the_state_analogs_from_before_the_holdout_and_the_rules(
     assert moment == T
     lines = text.splitlines()
     assert lines[0] == "₿ BTC 2026-12-05 18:00 UTC (19:00 UTC+1) - CONTEXT, not a signal"
-    assert lines[1] == "44,394 · 3 h +3.4% · 24 h -11.5% · 7 d +1.0% · 30 d -40.0%"
+    assert lines[1] == "44,394 · 3 h +3.4% · 24 h -11.5% · 7 d +1.0% · 30 d -40.0% (close D-1)"
+    assert lines[2].startswith("vs SMA 200 ") and lines[2].endswith(" a year (close D-1)")
     assert lines[3].startswith("MVRV 1.00 (day D-2, realized price 50,000) · funding +0.0066%")
     assert "Expected move" not in text  # no risk mart in this warehouse
     analog = lines.index(next(x for x in lines if x.startswith("Most similar days")))

@@ -359,7 +359,8 @@ to 1e-14 on every decision.
 CONTEXT, not a signal. Its parts:
 
 - state: price, 3 h / 24 h / 7 d / 30 d returns, vs SMA 200, drawdown from the 365-day
-  high, 30-day volatility; MVRV and realized price (day D-2, so labelled), funding, open
+  high, 30-day volatility (of the last daily close, labelled "close D-1": they stand still
+  between the day's messages); MVRV and realized price (day D-2, so labelled), funding, open
   interest, premium;
 - expected move with its price range and the leverage a long or a short survives at
   95 / 99 % (`mart_btc_risk`, events in the window included); a hold whose own forecast is

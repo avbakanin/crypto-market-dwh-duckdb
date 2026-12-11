@@ -48,6 +48,7 @@ JOURNAL_NAME = "journal.jsonl"
 LIQUIDATIONS = "staging.stg_binance__um_liquidations"
 LEVERAGE_CHECK_MIN = 20  # closed holds before the leverage check is shown
 HOUR_FIELDS = ("close_price", "ret_3h", "ret_24h", "funding_last", "oi_chg_24h", "premium_24h")
+DAY_LABEL = "close D-1"
 DAY_FIELDS = ("ret_7d", "ret_14d", "ret_30d", "close_to_sma200", "drawdown_365d", "rv_30d", "mvrv")
 RISK_FIELDS = ("horizon_hours", "sigma", "sigma_event", "events_in_window") + tuple(
     f"lev_{side}_p{p}" for side in ("long", "short") for p in (95, 99)
@@ -89,12 +90,16 @@ def latest(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, Any], dict[str, An
 
 
 def state_lines(hour: dict[str, Any], day: dict[str, Any]) -> list[str]:
+    # Price, 3 h, 24 h, funding, OI and premium are of the hour; the rest is of the last daily
+    # close and stands still all day, so it is labelled: next to a live price it would read
+    # as the move up to now.
     lines = [
         f"{hour['close_price']:,.0f} · 3 h {pct(hour['ret_3h'])} · 24 h {pct(hour['ret_24h'])} "
-        f"· 7 d {pct(day['ret_7d'])} · 30 d {pct(day['ret_30d'])}",
+        f"· 7 d {pct(day['ret_7d'])} · 30 d {pct(day['ret_30d'])} ({DAY_LABEL})",
         f"vs SMA 200 {pct(day['close_to_sma200'])} · from 365 d high "
         f"{pct(day['drawdown_365d'])} · vol 30 d "
-        + ("-" if day["rv_30d"] is None else f"{day['rv_30d'] * 365**0.5:.0%} a year"),
+        + ("-" if day["rv_30d"] is None else f"{day['rv_30d'] * 365**0.5:.0%} a year")
+        + f" ({DAY_LABEL})",
     ]
     extra = []
     if day.get("mvrv") is not None and not pd.isna(day["mvrv"]):
