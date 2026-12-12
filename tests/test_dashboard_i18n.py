@@ -190,3 +190,22 @@ def test_the_switch_goes_back_to_english_and_stays_in_the_url(
     specs = [json.loads(c.proto.spec) for c in app.get("vega_lite_chart")]
     assert specs and all("locale" not in s.get("config", {}) for s in specs)
     assert app.query_params[i18n.KEY] == "en"
+
+
+def test_every_column_header_has_english_and_russian() -> None:
+    assert set(i18n.COLUMNS_EN) == set(i18n.COLUMNS_RU)
+    assert all(i18n.column(name, "en") != name or name == "n" for name in i18n.COLUMNS_EN)
+
+
+def test_the_english_page_labels_the_mart_columns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full_export(tmp_path)
+    monkeypatch.setenv("MARTS_DIR", str(tmp_path))
+    app = AppTest.from_file(str(APP), default_timeout=60)
+    app.run()
+    assert not app.exception, [e.message for e in app.exception]
+    funnel = next(d for d in app.dataframe if "stage" in d.value.columns)
+    labels = {k: v.get("label") for k, v in json.loads(funnel.proto.columns).items()}
+    assert labels["stage"] == "Stage" and labels["rules"] == "Rules"
+    assert funnel.value["stage"].tolist() == ["grammar"]  # codes stay as they are in English

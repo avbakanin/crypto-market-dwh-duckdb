@@ -86,18 +86,19 @@ MISSING = "–"  # a missing value in a table: Streamlit's default writes "None"
 
 
 def show_table(frame: Any, column_config: dict[str, Any] | None = None, **kwargs: Any) -> Any:
-    """st.dataframe with missing values shown as a dash. In Russian, every shown column
-    without a label gets one from i18n (labels given here are already translated), and the
-    codes in the cells (trade, long, open ...) their Russian."""
+    """st.dataframe with missing values shown as a dash. Every shown column without a label
+    gets a readable one from i18n in the page's language (labels given here are already
+    translated); in Russian, the codes in the cells (trade, long, open ...) too."""
     config = dict(column_config or {})
-    if i18n.language() != "en":
-        shown = kwargs.get("column_order") or list(frame.columns)
-        for column in shown:
-            entry = config.get(column)
-            if entry is None:
-                config[column] = i18n.column(column)
-            elif isinstance(entry, dict) and not entry.get("label"):
-                config[column] = {**entry, "label": i18n.column(column)}
+    lang = i18n.language()
+    shown = kwargs.get("column_order") or list(frame.columns)
+    for column in shown:
+        entry = config.get(column)
+        if entry is None:
+            config[column] = i18n.column(column, lang)
+        elif isinstance(entry, dict) and not entry.get("label"):
+            config[column] = {**entry, "label": i18n.column(column, lang)}
+    if lang != "en":
         codes = [c for c in shown if c in i18n.CODE_COLUMNS]
         if codes:
             frame = frame.assign(**{c: frame[c].map(i18n.value) for c in codes})
