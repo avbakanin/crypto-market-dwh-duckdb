@@ -116,6 +116,10 @@ def number(label: str, fmt: str | None = None) -> Any:
     return st.column_config.NumberColumn(label, format=fmt)
 
 
+def text_column(label: str) -> Any:
+    return st.column_config.TextColumn(label)
+
+
 def moment(label: str) -> Any:
     return st.column_config.DatetimeColumn(label, format="YYYY-MM-DD HH:mm")
 
@@ -799,6 +803,33 @@ def group_label(group: Any) -> Any:
     return labelled(GROUP_LABELS, group)
 
 
+# Medians over the events (the 95 % interval of the 24-hour median from 10 events); "normal"
+# is the same hours of the 30 ordinary weekdays before each event.
+EVENT_SUMMARY_LABELS = {
+    "ratio_abs_ret_4h": "Move 4 h vs normal",
+    "abs_ret_4h": "|Move| 4 h",
+    "base_abs_ret_4h": "|Move| 4 h, normal",
+    "ratio_abs_ret_24h": "Move 24 h vs normal",
+    "up_share_24h": "Up after 24 h",
+    "ret_24h": "Return 24 h",
+    "ret_24h_low": "Return 24 h, 95 % low",
+    "ret_24h_high": "Return 24 h, 95 % high",
+    "ret_pre_24h": "Return 24 h before",
+    "survive_long_10x": "Long 10x survived",
+    "base_survive_long_10x": "Long 10x survived, normal",
+    "survive_short_10x": "Short 10x survived",
+    "base_survive_short_10x": "Short 10x survived, normal",
+}
+EVENT_HISTORY_LABELS = {
+    "ret_pre_24h": "24 h before",
+    "ret_1h": "1 h",
+    "ret_4h": "4 h",
+    "ret_24h": "24 h",
+    "ret_72h": "72 h",
+    "range_24h": "Range 24 h",
+}
+
+
 def events_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     st.caption(
         t(
@@ -818,7 +849,15 @@ def events_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     upcoming = data.upcoming_events(con, now)
     upcoming["event_type"] = upcoming["event_type"].map(lambda k: labelled(EVENT_NAMES, k))
     upcoming["detail"] = upcoming["detail"].map(group_label)
-    show_table(upcoming, hide_index=True, column_config={"event_time_utc": moment("UTC")})
+    show_table(
+        upcoming,
+        hide_index=True,
+        column_config={
+            "event_time_utc": moment("UTC"),
+            "event_type": text_column(t("Event")),
+            "detail": text_column(t("Detail")),
+        },
+    )
 
     tr = i18n.translator()
     left, middle, right = st.columns(3)
@@ -830,21 +869,16 @@ def events_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
         format_func=lambda g: labelled(GROUPING_LABELS, g, tr),
     )
 
-    percent = st.column_config.NumberColumn(format="percent")
-    ratio = st.column_config.NumberColumn(format="%.1f×")
     summary = data.event_summary(con, kind, symbol)
     summary = summary.loc[summary["grouping"].isin(["all", grouping])]
     summary["group_value"] = summary["group_value"].map(group_label)
     st.subheader(t("What usually happened"))
-    shown = [
-        "group_value", "n_events", "ratio_abs_ret_4h", "abs_ret_4h", "base_abs_ret_4h",
-        "ratio_abs_ret_24h", "up_share_24h", "ret_24h", "ret_24h_low", "ret_24h_high",
-        "ret_pre_24h", "survive_long_10x", "base_survive_long_10x", "survive_short_10x",
-        "base_survive_short_10x",
-    ]  # fmt: skip
-    config = {c: percent for c in shown if c not in ("group_value", "n_events")}
-    config |= {"ratio_abs_ret_4h": ratio, "ratio_abs_ret_24h": ratio}
-    show_table(summary[shown], hide_index=True, column_config=config)
+    config = {"group_value": text_column(t("Group")), "n_events": number(t("Events"))}
+    config |= {
+        c: number(t(label), "%.1f×" if c.startswith("ratio_") else "percent")
+        for c, label in EVENT_SUMMARY_LABELS.items()
+    }
+    show_table(summary[list(config)], hide_index=True, column_config=config)
 
     path = data.event_path(con, kind, symbol, grouping)
     if not path.empty:
@@ -856,8 +890,13 @@ def events_tab(con: duckdb.DuckDBPyConnection, snapshot: Snapshot) -> None:
     show_table(
         history,
         hide_index=True,
-        column_config={"event_time_utc": moment("UTC")}
-        | percent_columns("ret_pre_24h", "ret_1h", "ret_4h", "ret_24h", "ret_72h", "range_24h"),
+        column_config={
+            "event_time_utc": moment("UTC"),
+            "detail": text_column(t("Detail")),
+            "outcome_text": text_column(t("Outcome")),
+            "dgs2_change_bp": number(t("2y yield, bp"), "%+d"),
+        }
+        | {c: number(t(label), "percent") for c, label in EVENT_HISTORY_LABELS.items()},
     )
 
 

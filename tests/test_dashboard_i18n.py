@@ -19,7 +19,7 @@ APP = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
 # Module-level dicts of app.py whose values the page shows through t().
 APP_LABEL_DICTS = {
     "STATUS_LABELS", "NOTES", "GROUP_LABELS", "GROUPING_LABELS", "EVENT_NAMES", "BTC_CADENCES",
-    "BTC_HORIZON_LABELS",
+    "BTC_HORIZON_LABELS", "EVENT_SUMMARY_LABELS", "EVENT_HISTORY_LABELS",
 }  # fmt: skip
 
 
