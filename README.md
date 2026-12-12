@@ -175,9 +175,10 @@ flowchart LR
 
 ## Screenshots
 
-The **Events** tab (no screenshot yet) shows the next 45 days, what usually followed each
-event type, the median price path from -24 to +72 hours and every past event with its
-outcome.
+**Events:** the next 45 days, what usually followed each event type, the median price path
+from -24 to +72 hours and every past event with its outcome.
+
+![Events tab: the coming events and what followed past FOMC decisions](docs/images/dashboard_events.png)
 
 **Signals (paper test):** results per version and every decision with its hedge, stop,
 planned exit and outcome.
