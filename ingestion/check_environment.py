@@ -19,9 +19,8 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ingestion.batches import complete_batches, high_water_marks
-from ingestion.datasets import BASELINE_DATASETS, DATASETS, UM_CONTRACTS
-from ingestion.extract_klines import ms_to_utc
+from ingestion.batches import complete_batches
+from ingestion.datasets import BASELINE_DATASETS, DATASETS
 from ingestion.settings import LANDING_ZONE_DIR, OWN, pipeline_mode, warehouse_path
 
 REQUIRED_VARS = (
@@ -95,17 +94,10 @@ def main(env: Mapping[str, str] | None = None) -> int:
             print(f"Landing zone {dataset.name}: {problem}")
             problems.append(f"landing zone {dataset.name} ({dataset.landing_dir}): {problem}")
             continue
-        if dataset.name == UM_CONTRACTS.name:  # snapshots of a list: no record times
-            batches = complete_batches(dataset.landing_dir)
-            print(
-                f"Landing zone {dataset.name}: {len(batches)} snapshots, newest {batches[-1].name}"
-            )
-            continue
-        marks = high_water_marks(dataset.landing_dir)
-        print(
-            f"Landing zone {dataset.name}: {len(marks)} symbols, "
-            f"newest {ms_to_utc(max(marks.values())):%Y-%m-%d %H:%M} UTC"
-        )
+        # Names only, no manifest is read: reading them all took 25 s at night and over the
+        # 2-minute limit under load (2026-12-14), and um_liquidations adds a batch an hour.
+        batches = complete_batches(dataset.landing_dir)
+        print(f"Landing zone {dataset.name}: {len(batches)} batches, newest {batches[-1].name}")
 
     if problems:
         print("\nFAIL:\n" + "\n".join(f"  {p}" for p in problems))

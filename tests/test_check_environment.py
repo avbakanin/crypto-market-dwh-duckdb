@@ -144,8 +144,8 @@ def test_main_passes_on_a_ready_environment(
     out = capsys.readouterr().out
     assert f"Variables: {len(ce.REQUIRED_VARS)} of {len(ce.REQUIRED_VARS)} set" in out
     assert f"Pipeline mode: {mode} (landing zone: {access})" in out
-    assert "Landing zone klines: 1 symbols, newest 2025-01-01 00:00 UTC" in out
-    assert "Landing zone um_contracts: 1 snapshots, newest 20250101T000000Z" in out
+    assert "Landing zone klines: 1 batches, newest 20250101T000000Z" in out
+    assert "Landing zone um_contracts: 1 batches, newest 20250101T000000Z" in out
     assert "OK: environment is ready" in out
 
 
