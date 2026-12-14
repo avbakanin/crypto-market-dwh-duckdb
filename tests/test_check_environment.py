@@ -107,6 +107,13 @@ def test_landing_zone_with_only_incomplete_batches_is_reported(tmp_path: Path) -
     assert ce.landing_zone_problem(tmp_path, writable=False) == "no complete batch"
 
 
+def test_batch_summary_skips_a_newest_batch_still_being_written(tmp_path: Path) -> None:
+    make_marked_batch(tmp_path, "20250101T000000Z", {"BTCUSDT": START_MS}, key="last_ms")
+    (tmp_path / "20250102T000000Z").mkdir()  # no manifest yet
+    (tmp_path / "not_a_batch").mkdir()
+    assert ce.batch_summary(tmp_path) == (2, "20250101T000000Z")
+
+
 def test_landing_zone_with_a_complete_batch_is_fine(tmp_path: Path) -> None:
     make_marked_batch(tmp_path, "20250101T000000Z", {"BTCUSDT": START_MS}, key="last_ms")
     assert ce.landing_zone_problem(tmp_path, writable=True) is None
@@ -144,8 +151,8 @@ def test_main_passes_on_a_ready_environment(
     out = capsys.readouterr().out
     assert f"Variables: {len(ce.REQUIRED_VARS)} of {len(ce.REQUIRED_VARS)} set" in out
     assert f"Pipeline mode: {mode} (landing zone: {access})" in out
-    assert "Landing zone klines: 1 batches, newest 20250101T000000Z" in out
-    assert "Landing zone um_contracts: 1 batches, newest 20250101T000000Z" in out
+    assert "Landing zone klines: 1 batches, newest complete 20250101T000000Z" in out
+    assert "Landing zone um_contracts: 1 batches, newest complete 20250101T000000Z" in out
     assert "OK: environment is ready" in out
 
 

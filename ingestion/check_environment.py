@@ -19,7 +19,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ingestion.batches import complete_batches
+from ingestion.batches import MANIFEST_NAME, is_batch_id
 from ingestion.datasets import BASELINE_DATASETS, DATASETS
 from ingestion.settings import LANDING_ZONE_DIR, OWN, pipeline_mode, warehouse_path
 
@@ -46,12 +46,23 @@ def directory_problem(path: Path, writable: bool) -> str | None:
     return None
 
 
+def batch_summary(root: Path) -> tuple[int, str | None]:
+    """Batch directories and the newest complete one (with a manifest), or None.
+
+    Only the newest batches are checked for a manifest: on the Windows bind mount each check
+    costs ~10 ms, and all of them took a minute under load (source note 171).
+    """
+    names = sorted((d for d in os.listdir(root) if is_batch_id(d)), reverse=True)
+    newest = next((n for n in names if (root / n / MANIFEST_NAME).is_file()), None)
+    return len(names), newest
+
+
 def landing_zone_problem(root: Path, writable: bool) -> str | None:
     """Why a dataset's landing zone cannot serve the pipeline, or None."""
     problem = directory_problem(root, writable)
     if problem:
         return problem
-    if not complete_batches(root):
+    if batch_summary(root)[1] is None:
         return "no complete batch"
     return None
 
@@ -94,10 +105,8 @@ def main(env: Mapping[str, str] | None = None) -> int:
             print(f"Landing zone {dataset.name}: {problem}")
             problems.append(f"landing zone {dataset.name} ({dataset.landing_dir}): {problem}")
             continue
-        # Names only, no manifest is read: reading them all took 25 s at night and over the
-        # 2-minute limit under load (2026-12-14), and um_liquidations adds a batch an hour.
-        batches = complete_batches(dataset.landing_dir)
-        print(f"Landing zone {dataset.name}: {len(batches)} batches, newest {batches[-1].name}")
+        count, newest = batch_summary(dataset.landing_dir)
+        print(f"Landing zone {dataset.name}: {count} batches, newest complete {newest}")
 
     if problems:
         print("\nFAIL:\n" + "\n".join(f"  {p}" for p in problems))
