@@ -287,11 +287,13 @@ unit_tests:
       1-day labels of 2026-01-01, entry at 01:00. AUSDT: entry 100, exit candle 2026-01-02
       01:00 opens at 110; low 90 at 05:00, high 120 at 12:00 while held; low 1 at 03:00
       after the target must not count. Funding: 00:00 before the entry and 08:00 after the
-      exit are out, the three between (0.0001 each) are in: the long pays 0.0003, the short
-      receives it. Costs: rv 0 -> slippage floor 2 bps, 2 x (5 + 2) bps = 0.0014. MAE -10 %
+      exit are out, the three between (0.0001 each) are in, on the position's value at the
+      settlement (the 16:00 candle opens at 120): the long pays 0.0001 x (1 + 1.2 + 1) =
+      0.00032, the short receives it. Costs: rv 0 -> slippage floor 2 bps, 2 x (5 + 2) bps = 0.0014. MAE -10 %
       survives 5x (-19 %), not 10x (-9 %). BUSDT stops trading after its 05:00 candle (close
       50; idle candles after it): exit at 06:00 at 50, funding after it out. Mutants that
-      flip the funding sign or read candles past the target fail.
+      flip the funding sign, take it on the entry notional or read candles past the target
+      fail.
     model: fct_um_forward_returns
     overrides:
       macros:
@@ -309,10 +311,11 @@ unit_tests:
               timestamptz '2026-01-01 00:59:59.999+00' + to_hours(r.i::integer) as close_time,
               (case
                   when s.symbol = 'AUSDT' and r.i = 25 then 110
+                  when s.symbol = 'AUSDT' and r.i = 16 then 120
                   when s.symbol = 'BUSDT' and r.i > 5 then 50
                   else 100 end)::decimal(38, 8) as open_price,
               (case
-                  when s.symbol = 'AUSDT' and r.i = 12 then 120
+                  when s.symbol = 'AUSDT' and r.i in (12, 16) then 120
                   when s.symbol = 'AUSDT' and r.i = 25 then 110
                   when s.symbol = 'BUSDT' and r.i > 5 then 50
                   else 100 end)::decimal(38, 8) as high_price,
@@ -354,10 +357,10 @@ unit_tests:
           exit_reason: horizon
           exit_time: "2026-01-02 01:00:00+00"
           gross_return: 0.1
-          funding_return: 0.0003
+          funding_return: 0.00032
           cost_return: 0.0014
-          net_return_long: 0.0983
-          net_return_short: -0.1011
+          net_return_long: 0.09828
+          net_return_short: -0.10108
           mae_long: -0.1
           mfe_long: 0.2
           mae_short: -0.2

@@ -8,7 +8,10 @@
 --   back 9 months later) exits at the close of its last traded candle before the target
 --   (exit_reason 'delisted': the loss of a delisting stays in the labels);
 -- - funding: settlements in (entry, exit], paid by the long, received by the short, on
---   the entry notional;
+--   the position's value at the settlement: rate x the open of that hour's candle / the
+--   entry price (a coin down 90 % pays a tenth; on the entry notional a crash with hourly
+--   funding cost a long more than its stake, BULLAUSDT 2026-12-04 h7 -108 %); entry
+--   price where the archive has no candle of that hour;
 -- - costs per side: the taker fee plus slippage max(floor, rv_30d * sqrt(order / average
 --   daily turnover over 30 days)) in the features of D (square-root impact);
 -- - MAE / MFE: the worst / best excursion of the traded candles from the entry to the
@@ -145,17 +148,38 @@ exits as (
 
 ),
 
+settlements as (
+
+    -- Each settlement with the open of its hour's candle (the position's value then).
+    select
+        funding.contract_symbol,
+        funding.funding_hour,
+        funding.funding_rate,
+        hours.open_price as settle_price
+    from {{ ref('int_um__funding_rate') }} as funding
+    left join hours
+        on hours.symbol = funding.contract_symbol
+        and hours.open_time = funding.funding_hour
+    {% if is_incremental() %}
+    where funding.funding_hour >= {{ since }}::timestamptz
+    {% endif %}
+
+),
+
 funding as (
 
     select
         exits.decision_date,
         exits.symbol,
         exits.horizon_days,
-        sum(funding.funding_rate) as funding_sum,
+        sum(
+            funding.funding_rate * coalesce(funding.settle_price, exits.entry_price)
+            / exits.entry_price
+        ) as funding_sum,
         count(*) as funding_count
     from exits
     cross join range({{ max_horizon + 2 }}) as offsets(day_offset)
-    inner join {{ ref('int_um__funding_rate') }} as funding
+    inner join settlements as funding
         on funding.contract_symbol = exits.symbol
         and funding.funding_hour::date = exits.decision_date + offsets.day_offset::integer
     where funding.funding_hour > exits.entry_time and funding.funding_hour <= exits.exit_time

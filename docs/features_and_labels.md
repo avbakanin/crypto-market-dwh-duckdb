@@ -41,7 +41,7 @@ Members: ~35 in 2020, ~95 in 2021, 100 from 2022. No mark/index premium yet.
 Per (D, symbol, horizon), for members whose entry candle traded:
 
 - `gross_return` = exit / entry - 1.
-- `funding_return`: sum of funding rates settled in (entry, exit], on the entry notional.
+- `funding_return`: funding settled in (entry, exit] on the position's value at each settlement: sum of rate x (open of the settlement hour's candle / entry price); the entry price where the archive has no candle of that hour. Until 2026-12-14 it was on the entry notional, which overstated funding after a crash (BULLAUSDT 2026-12-04 h7: long net -108 %). Walk-forward re-run on the corrected labels (2026-12-14, run `20261214T072807Z`): lgbm_hedged_h14 +3.48 % a trade, Holm p 0.024 (was +3.40 %, 0.012), still the only version past Holm; the holdout was not reopened, the forward test keeps its models (block 2027-01-01 trains on the corrected labels).
   The long pays it, the short receives it (a negative rate reverses both).
 - `cost_return`: round trip, 2 x (taker fee + slippage). Taker fee: 5 bps (VIP 0, no BNB
   discount, checked 2026-11-28). Slippage per side: max(2 bps, rv_30d x sqrt(order /
