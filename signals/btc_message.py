@@ -47,7 +47,11 @@ ENGINE_DIR = PROJECT_ROOT / "data" / "research" / "btc_engine"
 JOURNAL_NAME = "journal.jsonl"
 LIQUIDATIONS = "staging.stg_binance__um_liquidations"
 LEVERAGE_CHECK_MIN = 20  # closed holds before the leverage check is shown
-HOUR_FIELDS = ("close_price", "ret_3h", "ret_24h", "funding_last", "oi_chg_24h", "premium_24h")
+HOUR_FIELDS = ("close_price", "ret_3h", "ret_24h", "funding_last") + (
+    "oi_chg_24h",
+    "oi_coins_chg_24h",
+    "premium_24h",
+)
 DAY_LABEL = "close D-1"
 DAY_FIELDS = ("ret_7d", "ret_14d", "ret_30d", "close_to_sma200", "drawdown_365d", "rv_30d", "mvrv")
 RISK_FIELDS = ("horizon_hours", "sigma", "sigma_event", "events_in_window") + tuple(
@@ -111,7 +115,12 @@ def state_lines(hour: dict[str, Any], day: dict[str, Any]) -> list[str]:
     if hour.get("funding_last") is not None:
         extra.append(f"funding {hour['funding_last']:+.4%}")
     if hour.get("oi_chg_24h") is not None:
-        extra.append(f"OI 24 h {pct(hour['oi_chg_24h'])}")
+        # Both: the USDT value falls with the price and hides positions opened on the way.
+        coins = hour.get("oi_coins_chg_24h")
+        extra.append(
+            f"OI 24 h {pct(hour['oi_chg_24h'])}"
+            + ("" if coins is None else f" USD / {pct(coins)} BTC")
+        )
     if hour.get("premium_24h") is not None:
         extra.append(f"premium {hour['premium_24h']:+.3%}")
     if extra:

@@ -395,9 +395,38 @@ unit_tests:
             null as volume_ratio_3h,
             null as oi_chg_3h,
             null as oi_chg_24h,
+            null as oi_coins_chg_24h,
             null as funding_last
         from (
             select i, timestamptz '2026-01-01 00:00:00+00' + to_hours(i + 1) as t
             from range(744) as r (i)
         )
         where (i + 1) % 3 = 0
+
+  - name: btc_intraday_open_interest_in_usdt_and_in_coins
+    description: >
+      The snapshot at the feature hour's open against the one 24 hours before: 25 % more
+      coins at a price 20 % lower are 0 % in USDT. The snapshot at T (09:00) is not read. A
+      mutant that takes the USDT value for the coins, or the snapshot at T, fails.
+    model: int_btc__features_3h
+    given:
+      - input: ref('int_btc__price_1h')
+        rows:
+          - {open_time: "2026-01-01 08:00:00+00", high_price: 100, low_price: 100, close_price: 100}
+          - {open_time: "2026-01-02 08:00:00+00", high_price: 80, low_price: 80, close_price: 80}
+          - {open_time: "2026-01-02 09:00:00+00", high_price: 80, low_price: 80, close_price: 80}
+      - input: ref('int_um__premium_index_1h')
+        rows: []
+      - input: ref('int_um__metrics_1h')
+        rows:
+          - {contract_symbol: BTCUSDT, snapshot_time: "2026-01-01 08:00:00+00", open_interest: 10, open_interest_usdt: 1000}
+          - {contract_symbol: BTCUSDT, snapshot_time: "2026-01-01 09:00:00+00", open_interest: 10, open_interest_usdt: 1000}
+          - {contract_symbol: BTCUSDT, snapshot_time: "2026-01-02 08:00:00+00", open_interest: 12.5, open_interest_usdt: 1000}
+          - {contract_symbol: BTCUSDT, snapshot_time: "2026-01-02 09:00:00+00", open_interest: 99, open_interest_usdt: 7920}
+          - {contract_symbol: ETHUSDT, snapshot_time: "2026-01-03 08:00:00+00", open_interest: 5, open_interest_usdt: 5}
+      - input: ref('int_um__funding_rate')
+        rows: []
+    expect:
+      rows:
+        - {decision_time: "2026-01-01 09:00:00+00", oi_chg_24h: null, oi_coins_chg_24h: null}
+        - {decision_time: "2026-01-02 09:00:00+00", oi_chg_24h: 0, oi_coins_chg_24h: 0.25}

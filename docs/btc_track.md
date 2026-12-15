@@ -361,7 +361,9 @@ CONTEXT, not a signal. Its parts:
 - state: price, 3 h / 24 h / 7 d / 30 d returns, vs SMA 200, drawdown from the 365-day
   high, 30-day volatility (of the last daily close, labelled "close D-1": they stand still
   between the day's messages); MVRV and realized price (day D-2, so labelled), funding, open
-  interest, premium;
+  interest over 24 h in USDT and in coins (the USDT value moves with the price: on a fall it
+  hides new positions; the coins' change, `oi_coins_chg_24h`, is shown and logged only, no
+  registered rule reads it), premium;
 - expected move with its price range and the leverage a long or a short survives at
   95 / 99 % (`mart_btc_risk`, events in the window included); a hold whose own forecast is
   below the shorter hold's reads "at least ±" (the running maximum floors it);

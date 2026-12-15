@@ -28,6 +28,7 @@ hours as (
         p.quote_volume,
         p.taker_buy_quote_volume,
         pi.close_premium,
+        m.open_interest,
         m.open_interest_usdt
     from grid as g
     left join {{ ref('int_btc__price_1h') }} as p on p.open_time = g.open_time
@@ -73,7 +74,10 @@ features as (
             as volume_ratio_3h,
         open_interest_usdt / lag(open_interest_usdt, 3) over (order by open_time) - 1 as oi_chg_3h,
         open_interest_usdt / lag(open_interest_usdt, 24) over (order by open_time) - 1
-            as oi_chg_24h
+            as oi_chg_24h,
+        -- In coins: the USDT value moves with the price, so a fall hides new positions.
+        open_interest / nullif(lag(open_interest, 24) over (order by open_time), 0) - 1
+            as oi_coins_chg_24h
     from (
         select
             *,
@@ -104,6 +108,7 @@ select
     f.volume_ratio_3h,
     f.oi_chg_3h,
     f.oi_chg_24h,
+    f.oi_coins_chg_24h,
     -- The rate of the last settlement at or before T (00, 08, 16 UTC), within a day.
     case when r.funding_hour > f.decision_time - interval 1 day then r.funding_rate end
         as funding_last

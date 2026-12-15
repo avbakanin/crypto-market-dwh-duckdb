@@ -55,8 +55,8 @@ def daily_rows(crash_now: bool) -> pd.DataFrame:
 def hourly_row() -> pd.DataFrame:
     return pd.DataFrame(
         [{"decision_time": T, "decision_date": T.date(), "close_price": 44_394.0,
-          "ret_3h": 0.034, "ret_24h": -0.115, "funding_last": 0.000066, "oi_chg_24h": -0.173,
-          "premium_24h": -0.00034}]
+          "ret_3h": 0.034, "ret_24h": -0.115, "funding_last": 0.000066, "oi_chg_24h": 0.003,
+          "oi_coins_chg_24h": 0.076, "premium_24h": -0.00034}]
     )  # fmt: skip
 
 
@@ -89,7 +89,10 @@ def test_message_has_the_state_analogs_from_before_the_holdout_and_the_rules(
     assert lines[0] == "₿ BTC 2026-12-05 18:00 UTC (19:00 UTC+1) - CONTEXT, not a signal"
     assert lines[1] == "44,394 · 3 h +3.4% · 24 h -11.5% · 7 d +1.0% · 30 d -40.0% (close D-1)"
     assert lines[2].startswith("vs SMA 200 ") and lines[2].endswith(" a year (close D-1)")
-    assert lines[3].startswith("MVRV 1.00 (day D-2, realized price 50,000) · funding +0.0066%")
+    assert lines[3] == (
+        "MVRV 1.00 (day D-2, realized price 50,000) · funding +0.0066% · "
+        "OI 24 h +0.3% USD / +7.6% BTC · premium -0.034%"
+    )
     assert "Expected move" not in text  # no risk mart in this warehouse
     analog = lines.index(next(x for x in lines if x.startswith("Most similar days")))
     assert lines[analog + 1] == "  2020-06-01: +1.0% / +12.3%, +0.3%"  # the twin first
@@ -196,6 +199,13 @@ def test_a_missing_mvrv_says_coinmetrics_is_late(tmp_path: Path) -> None:
     assert text.splitlines()[3].startswith("MVRV - (CoinMetrics of D-2 not in yet) · funding")
 
 
+def test_open_interest_without_coins_shows_the_usdt_change_alone(tmp_path: Path) -> None:
+    con = connection()
+    con.execute("update marts.mart_btc_3h set oi_coins_chg_24h = null")
+    _, text = bm.message(con, tmp_path, full=False)
+    assert " · OI 24 h +0.3% · premium" in text.splitlines()[3]
+
+
 def test_liquidations_are_read_before_t_from_the_collector(tmp_path: Path) -> None:
     con = connection()
     con.execute("create schema staging")
@@ -238,6 +248,7 @@ def test_main_appends_a_chained_journal_of_each_sent_decision(
 
     assert second["prev_sha256"] == hashlib.sha256(lines[0]).hexdigest()
     assert first["decision_time"] == "2026-12-05T18:00:00+00:00"
+    assert first["oi_coins_chg_24h"] == 0.076
     assert first["close_price"] == 44_394.0 and first["mvrv"] == 1.0
     assert [r["horizon_hours"] for r in first["risk"]] == [4, 12, 24, 72, 168, 336]
     assert first["risk"][0]["lev_long_p95"] == 9.9
