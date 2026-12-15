@@ -202,7 +202,7 @@ def test_the_load_runs_unless_an_extract_failed(pipeline: DAG) -> None:
 def test_retries_only_where_a_retry_can_help(pipeline: DAG) -> None:
     retries = {task_id: task.retries for task_id, task in pipeline.task_dict.items()}
     assert retries == {
-        "check_environment": 0,
+        "check_environment": 2,  # the run's first task: a slow API server costs the run
         "watchdog": 0,  # the next run looks again
         **dict.fromkeys(extracts_of(pipeline), 2),
         "load_raw": 1,

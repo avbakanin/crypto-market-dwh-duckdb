@@ -131,10 +131,15 @@ with DAG(
         "on_failure_callback": task_failure_alert,
     },
 ):
+    # Every other task waits for this one, and as the run's first task it meets an API server
+    # that was idle for hours: on 2026-12-15 its start request took 38 s, longer than the
+    # worker waits, and the whole run was lost. It only reads, so a retry is safe.
     check_environment = project_task(
         "check_environment",
         "python -m ingestion.check_environment",
         execution_timeout=timedelta(minutes=2),
+        retries=2,
+        retry_delay=timedelta(minutes=1),
     )
     # Retries on top of the client's own (5 attempts, seconds apart): outages of minutes.
     extracts = [
