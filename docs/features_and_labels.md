@@ -99,7 +99,8 @@ Inputs (source note 143) and their features; none feeds a registered version yet
   D, after the 01:00 entry, so a feature of D must read D-2 at the latest (in research too,
   or the backtest sees a day the live signal does not).
 - Warn checks: premium archive vs API, premium and book depth member-day coverage, spot
-  days more than 10 % off their contract.
+  days more than 10 % off their contract (not the day a contract stops trading before
+  midnight: source note 172).
 - `int_um__structure_features_daily`, per (decision_date D, member), a sibling of
   `int_um__features_daily` so the frozen models' inputs stay as they are:
 
