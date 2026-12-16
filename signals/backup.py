@@ -10,7 +10,7 @@ Per file, by how it is written:
   copied, so the backup keeps the original the chain can be checked against;
 - append-only (*.jsonl: registry, ledger, engine results, instruments): copied when the
   live file extends its backup (the backup is a prefix of it); a rewritten one is reported;
-- derived (DERIVED: rebuilt every morning from the rest): overwritten.
+- derived and state files (DERIVED: rebuilt or rewritten by the runs): overwritten.
 - raw batches (RAW_TREES: datasets no API can fetch again, as BTCUSDT's forced orders that
   btc_v3 is judged on): each complete batch (its _manifest.json written) once, as one zip;
   never compared again, since a batch is immutable.
@@ -48,6 +48,7 @@ DERIVED = frozenset(
         "signals/monitor/status.json",
         "signals/monitor/state.json",
         "signals/monitor/backup.json",
+        "signals/monitor/watchdog.json",
     }
 )
 RECORD = "signals/monitor/backup.json"

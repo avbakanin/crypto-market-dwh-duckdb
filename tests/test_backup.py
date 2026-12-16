@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from signals import backup
+from signals import backup, watchdog
 
 
 def write(path: Path, text: str) -> None:
@@ -48,6 +48,24 @@ def test_appended_and_derived_files_are_updated(tmp_path: Path) -> None:
     kept = target / "signals/candidates"
     assert (kept / "registry.jsonl").read_bytes() == b'{"rule": 1}\n{"rule": 2}\n'
     assert (kept / "status.json").read_bytes() == b'{"as_of": "2026-12-02"}\n'
+
+
+def test_every_state_file_the_runs_rewrite_is_overwritten(tmp_path: Path) -> None:
+    data, target = tmp_path / "data", tmp_path / "backup"
+    keys = [
+        "signals/candidates/status.json",
+        "signals/monitor/status.json",
+        "signals/monitor/state.json",
+        watchdog.STATE.relative_to(backup.PROJECT_ROOT / "data").as_posix(),
+    ]
+    for key in keys:
+        write(data / key, '{"state": 1}\n')
+    assert run(data, target) == 0
+    for key in keys:
+        write(data / key, '{"state": 2}\n')
+    assert run(data, target) == 0
+    for key in keys:
+        assert (target / key).read_bytes() == b'{"state": 2}\n'
 
 
 def test_changed_write_once_rewritten_append_only_and_deleted_files_are_kept(
