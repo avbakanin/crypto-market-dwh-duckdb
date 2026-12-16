@@ -4,6 +4,9 @@ The Telegram provider is not in the image, and its client goes through httpx, wh
 every request URL at INFO; the bot token is part of that URL (/bot<token>/sendMessage).
 Here the token is used only to build the request, and no error carries the URL.
 
+Every text is also kept in OUTBOX, one JSON line each with its time and whether Telegram
+took it: a bot cannot read back what it sent. `python -m signals.outbox` prints the new ones.
+
 Test the channel from the scheduler or the DAG processor (both have the variables):
 
     docker compose exec -w /opt/project/dags airflow-scheduler python -m alerting.channels
@@ -18,6 +21,8 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 TELEGRAM_API = "https://api.telegram.org"
@@ -37,6 +42,9 @@ PING_PAUSE_S = 5.0
 # and its own alert); a refusal is not. A timeout after delivery may send a message twice:
 # better than none.
 SEND_PAUSES_S = (10.0, 30.0)  # attempts = pauses + 1
+
+# Mounted into every container that sends (the scheduler, the DAG processor, project).
+OUTBOX = Path(__file__).resolve().parents[2] / "data" / "telegram" / "outbox.jsonl"
 
 Opener = Callable[..., Any]
 
@@ -76,11 +84,40 @@ def split_text(text: str, limit: int = MAX_TEXT, max_parts: int = MAX_PARTS) -> 
     return [truncate(part.rstrip("\n"), limit) for part in parts]
 
 
+def record(text: str, error: str | None = None) -> None:
+    """Append a sent (or refused) text to OUTBOX. Never raises: the message matters more
+    than its copy. The errors of this module carry no secret, so they can be kept."""
+    entry = {
+        "at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "delivered": error is None,
+        "error": error,
+        "text": text,
+    }
+    try:
+        OUTBOX.parent.mkdir(parents=True, exist_ok=True)
+        with OUTBOX.open("ab") as out:
+            out.write((json.dumps(entry, ensure_ascii=False) + "\n").encode())
+    except (OSError, ValueError) as failure:
+        print(f"WARNING: the message is not in the outbox: {type(failure).__name__}")
+
+
 def send_telegram(
     text: str,
     env: Mapping[str, str] = os.environ,
     urlopen: Opener = urllib.request.urlopen,
     sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Deliver the text (_deliver) and keep it in OUTBOX, delivered or not."""
+    try:
+        _deliver(text, env, urlopen, sleep)
+    except AlertDeliveryError as error:
+        record(text, str(error))
+        raise
+    record(text)
+
+
+def _deliver(
+    text: str, env: Mapping[str, str], urlopen: Opener, sleep: Callable[[float], None]
 ) -> None:
     """Send plain text after MESSAGE_PREFIX (no parse mode: underscores in test names would
     break Markdown); a text over Telegram's limit goes as several messages, each with the

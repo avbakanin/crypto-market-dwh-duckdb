@@ -72,6 +72,9 @@ Funding cold (shorts pay):
 | ₿ BTC | after every run (every 3 hours): BTC's state, its expected move per hold (4 h .. 14 d, FOMC / CPI included) and the leverage a long or short survives with 95 / 99 % probability (calibrated out of sample), and, in the day's first message, the most similar days before 2025-07 and what followed, past crashes when BTC falls hard, and how the logged leverage survived the holds closed since; no BTC rule has passed its gates; `btc_v3` (BTCUSDT liquidations) is tested on forward data only (docs/btc_track.md) |
 | ❌ / ⚠️ | a failed task with its log tail; DQ warnings that grew; a late source; a dbt build over 15 minutes; the watchdog: runs that build nothing, a nearly full disk |
 
+Every text sent is also kept in `data/telegram/outbox.jsonl`, with whether Telegram took it;
+`python -m signals.outbox` prints the ones not read yet.
+
 ## Where it stands
 
 - **Research** ([docs/signal_research.md](docs/signal_research.md)): a walk-forward
@@ -266,7 +269,7 @@ about Binance, DuckDB, dbt, Airflow and Docker with its evidence.
 | Orchestration and alerts | Airflow 3.4.0 (LocalExecutor) in Docker Compose, Telegram bot, healthchecks.io |
 | Dashboard | Streamlit 1.67, DuckDB, Altair |
 | Questions in plain language | MCP 2.3 (stdio, read-only), Claude Desktop |
-| Quality of the code | pytest (868 tests + 88 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
+| Quality of the code | pytest (874 tests + 90 DAG and alert tests), dbt unit tests, mutation testing, ruff, pyright |
 
 ## Run it
 

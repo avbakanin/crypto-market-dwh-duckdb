@@ -54,6 +54,8 @@ x-project-volumes: &project-volumes
   - ./data/signals:/opt/project/data/signals
   # The hypothesis ledger and the engine's records (research/): not a cache, never rebuilt.
   - ./data/research:/opt/project/data/research
+  # Copies of the Telegram messages sent (dags/alerting/channels.py).
+  - ./data/telegram:/opt/project/data/telegram
 
 # Airflow settings shared by every Airflow component. There is no shared airflow.cfg: a
 # container without one writes its own with a random JWT secret, API secret key and Fernet
@@ -172,6 +174,7 @@ services:
       - ./data/marts:/opt/project/data/marts
       - ./data/signals:/opt/project/data/signals
       - ./data/research:/opt/project/data/research
+      - ./data/telegram:/opt/project/data/telegram
     # Tasks report to the execution API on the API server.
     depends_on:
       <<: *airflow-depends-on
@@ -192,6 +195,8 @@ services:
     volumes:
       - airflow-logs:/opt/airflow/logs
       - ./dags:/opt/project/dags:ro
+      # The run's own callbacks (timeouts) send from here.
+      - ./data/telegram:/opt/project/data/telegram
     healthcheck:
       test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
       interval: 30s

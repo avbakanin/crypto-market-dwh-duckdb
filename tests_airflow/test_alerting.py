@@ -264,6 +264,32 @@ def test_reply_without_ok_is_a_failure() -> None:
         channels.send_telegram("x", ENV, FakeOpener(reply={"ok": False}))
 
 
+def test_sent_and_refused_texts_are_kept_in_the_outbox_without_the_token(outbox: Path) -> None:
+    long = "\n".join(f"строка {i} " + "y" * 90 for i in range(60))  # two messages, one text
+    channels.send_telegram(long, ENV, FakeOpener())
+    down = FakeOpener(error=urllib.error.URLError(f"cannot reach /bot{TOKEN}/sendMessage"))
+    with pytest.raises(channels.AlertDeliveryError):
+        channels.send_telegram("lost", ENV, down, lambda s: None)
+    raw = outbox.read_bytes().decode()
+    first, second = (json.loads(line) for line in raw.splitlines())
+    assert first["text"] == long and first["delivered"] and first["error"] is None
+    assert second["text"] == "lost" and not second["delivered"]
+    assert "unreachable" in second["error"]
+    assert datetime.fromisoformat(first["at"]).tzinfo is not None
+    assert TOKEN not in raw and ENV["TELEGRAM_CHAT_ID"] not in (second["error"] or "")
+
+
+def test_a_broken_outbox_does_not_stop_the_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "file").write_bytes(b"")
+    monkeypatch.setattr(channels, "OUTBOX", tmp_path / "file" / "outbox.jsonl")
+    opener = FakeOpener()
+    channels.send_telegram("hello", ENV, opener)
+    assert len(opener.requests) == 1
+    assert "not in the outbox" in capsys.readouterr().out
+
+
 def test_ping_retries_then_gives_up_without_the_url() -> None:
     pauses: list[float] = []
     opener = FakeOpener(error=urllib.error.URLError("down"))
