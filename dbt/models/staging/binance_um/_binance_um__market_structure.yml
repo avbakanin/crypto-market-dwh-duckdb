@@ -49,12 +49,17 @@ models:
       - dbt_utils.expression_is_true:
           arguments:
             expression: "open_time_ms % 86400000 = 0 and epoch_ms(open_time) = open_time_ms"
-      # Warn: a pair's last day before delisting closes at the delisting (often 03:00 UTC;
-      # KLAYUSDT 2024-10-30 even before it opens): 105 candles on 2026-11-28, source note 143.
+      # Warn: a short day the pair traded on after. Not a finding: its last candle, which
+      # closes at the delisting (often 03:00 UTC; KLAYUSDT 2024-10-30 even before it opens),
+      # 98 of 106 on 2026-12-17, source notes 143 and 173.
       - dbt_utils.expression_is_true:
           arguments:
             expression: "close_time_ms = open_time_ms + 86399999"
           config:
+            where: >
+              true qualify lead(open_time_ms) over (
+                partition by symbol order by open_time_ms
+              ) is not null
             severity: warn
             store_failures_as: table
             alias: dq_spot_klines_1d_short_day
